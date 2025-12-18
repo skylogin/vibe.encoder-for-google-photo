@@ -1,0 +1,42 @@
+{
+  "name": "encoder-for-google-photo",
+  "version": "0.1.0",
+  "description": "Electron desktop app for efficient HEVC/HDR10 transcoding with metadata preservation for Google Photos uploads.",
+  "main": "dist/main/main/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "npm run build:main && concurrently -k \"npm:watch:main\" \"npm:dev:renderer\" \"npm:start:electron\"",
+    "watch:main": "tsc -w -p tsconfig.main.json",
+    "dev:renderer": "vite build --watch",
+    "start:electron": "cross-env ELECTRON_RUN_AS_NODE= NODE_ENV=development electron .",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build": "npm run build:main && vite build",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "concurrently": "^8.2.2",
+    "electron": "^30.0.0",
+    "execa": "^8.0.1",
+    "lucide-react": "^0.446.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.4",
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.3",
+    "autoprefixer": "^10.4.20",
+    "cross-env": "^7.0.3",
+    "eslint": "^8.57.1",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.14",
+    "ts-node": "^10.9.2",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.8"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

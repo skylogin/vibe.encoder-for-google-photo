@@ -1,0 +1,33 @@
+# Encoder for Google Photo
+
+Electron 기반 HEVC/HDR10 인코더로, 아이폰 14/16 Pro 영상의 HDR 메타·EXIF/GPS를 100% 보존하며 Google Photos 업로드 호환을 목표로 합니다. FFmpeg(libx265) + exiftool을 감싼 데스크톱 앱이며, macOS 우선 개발 중입니다.
+
+## 주요 기능
+- FFmpeg 인코딩: `libx265`, `-preset veryslow`, `-crf 24`, `yuv420p10le`, HDR 메타(`bt2020`/`smpte2084`/`bt2020nc`), `-tag:v hvc1`, 오디오 copy, `-map 0 -map_metadata 0 -movflags use_metadata_tags`
+- 전문가 옵션: `x265-params` 커스텀, threads, nice, 출력 postfix(기본 `_ffp`), caffeinate 옵션
+- 메타데이터 보존: 인코딩 후 `exiftool -TagsFromFile <src> -All:All`, 생성/수정시각을 촬영일로 덮기
+- 큐/스케줄러: 자동 실행, canceling→canceled 처리, 완료/실패/취소 후 다음 대기 자동 시작, 드래그 재정렬, per-job 로그/상세/비교 팝업
+- 진행률/ETA: ffprobe duration + ffmpeg speed 기반, 완료/취소 시 ETA 숨김
+- 로그: 실시간 IPC + `logs/all.log`, `logs/<job>.log`, 팝업에서 라인번호/최신줄 표시
+- UI: React + Tailwind, 드래그앤드롭/첨부, 옵션 레이어, 메타데이터 상세/비교
+
+## 문서
+- `docs/architecture.md`: 전체 흐름, 폴더 구조, 기본 옵션, caffeinate/메타 흐름
+- `docs/queue-states.md`: 상태 전이, canceling/canceled 처리, ETA/로그 노트
+
+## 개발 환경 (Node 22.x)
+```bash
+nvm use 22
+yarn install   # 또는 npm install
+yarn dev       # renderer+main+electron 동시 실행
+```
+
+## 빌드/런 (개발)
+- `npm run build:main` : main 번들(tsc)
+- `npm run dev:renderer` : Vite dev 서버
+- `npm run start:electron` : Electron 실행
+- `yarn dev` : 위 세 개를 동시에 실행
+
+## 참고
+- FFmpeg/ffprobe/exiftool은 별도 설치 필요(자동 경로 탐색 예정).
+- macOS 우선; Windows/Linux 포팅을 고려해 모듈화.

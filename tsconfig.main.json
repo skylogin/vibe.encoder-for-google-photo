@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "outDir": "dist/main",
+    "rootDir": "src",
+    "tsBuildInfoFile": ".tsbuildinfo.main"
+  },
+  "include": ["src/main/**/*", "src/common/**/*"],
+  "exclude": ["src/renderer", "dist", "node_modules"]
+}

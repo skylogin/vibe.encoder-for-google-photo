@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-*/
+out/
+build/
+release/
+
+# Runtime logs / artifacts
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Env files
+.env
+.env.*
+!.env.example
+
+# Vite / tooling caches
+.vite/
+.cache/
+.turbo/
+.parcel-cache/
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+
+.idea/
+
+# App local config (per-machine)
+.encoder-for-google-photo/*
+!.encoder-for-google-photo/
+!.encoder-for-google-photo/config.example.json

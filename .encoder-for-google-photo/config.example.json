@@ -1,0 +1,17 @@
+{
+  "concurrency": 1,
+  "ffmpeg": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "exiftool": "exiftool"
+  },
+  "presets": [
+    {
+      "name": "Default Veryslow",
+      "crf": 24,
+      "preset": "veryslow",
+      "extraX265Params": ""
+    }
+  ],
+  "outputTemplate": "{orig}_crf{crf}.{ext}"
+}
