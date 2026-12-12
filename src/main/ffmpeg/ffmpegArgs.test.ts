@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "../../common/types.js";
-import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import { buildColorArgs, buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 
 const baseJob = (overrides: Partial<Job> = {}): Job => ({
   id: "job-1",
@@ -59,6 +59,37 @@ describe("buildFfmpegArgs", () => {
     const args = buildFfmpegArgs(baseJob(), defaults);
     expect(valueAfter(args, "-c:a")).toBe("copy");
     expect(valueAfter(args, "-map_metadata")).toBe("0");
+  });
+});
+
+describe("색 정보", () => {
+  it("아이폰 HLG 원본이면 HLG로 기록한다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, {
+      color: { primaries: "bt2020", transfer: "arib-std-b67", space: "bt2020nc" }
+    });
+    expect(valueAfter(args, "-color_trc")).toBe("arib-std-b67");
+    expect(valueAfter(args, "-color_primaries")).toBe("bt2020");
+    expect(valueAfter(args, "-colorspace")).toBe("bt2020nc");
+  });
+
+  it("SDR 원본을 HDR(PQ)로 표시하지 않는다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, {
+      color: { primaries: "bt709", transfer: "bt709", space: "bt709" }
+    });
+    expect(args).not.toContain("smpte2084");
+    expect(valueAfter(args, "-color_trc")).toBe("bt709");
+  });
+
+  it("색 정보를 모르면 색 인자를 넣지 않는다", () => {
+    expect(buildColorArgs(undefined)).toEqual([]);
+    expect(buildColorArgs({ transfer: "smpte2084" })).toEqual(["-color_trc", "smpte2084"]);
+    const args = buildFfmpegArgs(baseJob(), defaults);
+    expect(args).not.toContain("-color_trc");
+  });
+
+  it("임시 출력 경로를 받으면 그 경로에 쓴다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, { outputPath: "/in/x.encoding.MOV" });
+    expect(args.at(-1)).toBe("/in/x.encoding.MOV");
   });
 });
 

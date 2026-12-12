@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Job, JobState, ProgressSnapshot } from "../../common/types.js";
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
+import { resolveOutputPath, tempPathFor } from "./outputPaths.js";
 
 interface QueueEvents {
   progress: (job: Job, progress: ProgressSnapshot) => void;
@@ -21,6 +22,8 @@ export class JobQueue extends EventEmitter {
   private readonly ffmpeg = new FfmpegRunner();
   private readonly exif = new ExifService();
   private readonly canceling = new Set<string>();
+  /** 작업별 임시 출력 파일. 취소·실패 시 이 파일만 지운다. */
+  private readonly tempOutputs = new Map<string, string>();
   private readonly logsDir: string;
   private readonly allLogPath: string;
   private caffeinate: import("node:child_process").ChildProcess | null = null;
@@ -31,23 +34,13 @@ export class JobQueue extends EventEmitter {
     fs.mkdirSync(this.logsDir, { recursive: true });
     this.allLogPath = path.join(this.logsDir, "all.log");
 
-    // watcher: re-emit status/progress and detect stuck jobs
+    // heartbeat: 이벤트가 빠져도 renderer가 상태를 다시 맞추게 한다.
+    // 실패 판정은 runJob의 결과만 따른다. 여기서 상태를 바꾸면 실행 중인 작업과 충돌한다.
     setInterval(() => {
       this.jobs.forEach((job) => {
         if (job.state === "running") {
-          // if child vanished but state still running, mark failed
-          if (!this.ffmpeg.isRunning(job.id)) {
-            this.transition(
-              job,
-              "failed",
-              job.error ?? "ffmpeg process ended unexpectedly; marked failed"
-            );
-            this.emit("log", job, "[watcher] detected stopped process; failing job");
-          } else {
-            // heartbeat to renderer
-            this.emit("status", job);
-            if (job.progress) this.emit("progress", job, job.progress);
-          }
+          this.emit("status", job);
+          if (job.progress) this.emit("progress", job, job.progress);
         }
       });
     }, 5000);
@@ -126,9 +119,9 @@ export class JobQueue extends EventEmitter {
     this.canceling.add(jobId);
 
     if (job.state === "queued") {
+      // 아직 아무 파일도 쓰지 않았다. 같은 이름의 기존 파일을 지우지 않는다.
       job.state = "canceled";
       this.emit("status", job);
-      this.removeOutput(job);
       return;
     }
 
@@ -161,12 +154,13 @@ export class JobQueue extends EventEmitter {
       .catch((error) => {
         if (next.state === "canceled" || this.canceling.has(next.id)) {
           this.emit("log", next, "[cancel] job canceled during run");
-          this.removeOutput(next);
+          this.removeTempOutput(next);
           this.transition(next, "canceled");
           this.paused = false;
           return;
         }
         console.error("[queue] job failed", { id: next.id, error });
+        this.removeTempOutput(next);
         this.transition(next, "failed", error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
@@ -189,16 +183,33 @@ export class JobQueue extends EventEmitter {
 
   private async runJob(job: Job) {
     if (job.encodeOptions?.runCaffeinate) this.ensureCaffeinate();
-    const durationMs = this.probeDurationMs(job.inputPath);
-    if (!durationMs) {
-      this.emit("log", job, "[info] duration not detected; ETA may be unavailable");
-    }
     const pushLog = (msg: string) => {
       const stamped = `${new Date().toISOString()} ${msg}`;
       job.logs = [...(job.logs ?? []), stamped].slice(-500);
       this.emit("log", job, stamped);
       this.appendLogFiles(job, stamped);
     };
+
+    this.assertInputFile(job.inputPath);
+    // 출력 경로는 main이 정한다. 원본과 기존 파일은 절대 덮어쓰지 않는다.
+    const finalPath = this.pickOutputPath(job);
+    if (finalPath !== job.outputPath) {
+      pushLog(`[output] 출력 경로: ${finalPath}`);
+    }
+    job.outputPath = finalPath;
+    const tempPath = tempPathFor(finalPath);
+    this.tempOutputs.set(job.id, tempPath);
+    this.emit("status", job);
+
+    const media = await this.ffmpeg.probe(job.inputPath, pushLog);
+    const durationMs = media.durationMs;
+    if (!durationMs) {
+      pushLog("[info] duration not detected; ETA may be unavailable");
+    }
+    pushLog(
+      `[color] primaries=${media.color.primaries ?? "-"} transfer=${media.color.transfer ?? "-"} space=${media.color.space ?? "-"}`
+    );
+    if (this.canceling.has(job.id)) throw new Error("canceled before encode");
 
     await this.ffmpeg.run(
       job,
@@ -207,7 +218,7 @@ export class JobQueue extends EventEmitter {
         this.emit("progress", job, progress);
       },
       pushLog,
-      durationMs
+      { durationMs, outputPath: tempPath, color: media.color }
     );
 
     // ffmpeg 완료 시 진행률을 확정(ETA 제거)하여 UI에 잔여시간이 남지 않도록 한다.
@@ -223,7 +234,7 @@ export class JobQueue extends EventEmitter {
 
     if (this.canceling.has(job.id)) {
       this.emit("log", job, "[cancel] ffmpeg stopped; marking canceled");
-      this.removeOutput(job);
+      this.removeTempOutput(job);
       this.transition(job, "canceled");
       this.paused = false;
       return;
@@ -232,16 +243,17 @@ export class JobQueue extends EventEmitter {
     this.transition(job, "postprocess");
     if (job.state === "canceled" || this.canceling.has(job.id)) {
       this.emit("log", job, "[cancel] skipped postprocess");
-      this.removeOutput(job);
+      this.removeTempOutput(job);
       job.state = "canceled";
       this.emit("status", job);
       this.paused = false;
       return;
     }
-    await this.exif.cloneAndVerify(job.inputPath, job.outputPath, {
+    await this.exif.cloneAndVerify(job.inputPath, tempPath, {
       copyMetadata: job.encodeOptions?.copyMetadata ?? true,
       copyTimestamps: job.encodeOptions?.copyTimestamps ?? true
     });
+    this.commitOutput(job, tempPath, pushLog);
     job.progress = { ...(job.progress ?? { outTimeMs: 0 }), percent: 100 };
     this.emit("progress", job, job.progress);
     this.transition(job, "done");
@@ -278,13 +290,66 @@ export class JobQueue extends EventEmitter {
     return this.exif.readSummary(filePath);
   }
 
-  private removeOutput(job: Job) {
+  private assertInputFile(inputPath: string) {
+    if (!path.isAbsolute(inputPath)) {
+      throw new Error(`입력 경로가 절대 경로가 아닙니다: ${inputPath}`);
+    }
+    const stat = fs.statSync(inputPath, { throwIfNoEntry: false });
+    if (!stat?.isFile()) {
+      throw new Error(`입력 파일을 찾을 수 없습니다: ${inputPath}`);
+    }
+  }
+
+  /** 다른 진행 중 작업이 쓰려는 최종 경로. */
+  private reservedOutputs(exceptId: string): string[] {
+    return this.jobs
+      .filter(
+        (j) =>
+          j.id !== exceptId &&
+          (j.state === "running" ||
+            j.state === "postprocess" ||
+            j.state === "verifying" ||
+            j.state === "canceling")
+      )
+      .map((j) => j.outputPath)
+      .filter(Boolean);
+  }
+
+  private pickOutputPath(job: Job): string {
+    return resolveOutputPath({
+      inputPath: job.inputPath,
+      postfix: job.encodeOptions?.outputPostfix ?? "_ffp",
+      exists: (candidate) => fs.existsSync(candidate),
+      reserved: this.reservedOutputs(job.id)
+    });
+  }
+
+  /**
+   * 임시 파일을 최종 이름으로 바꾼다.
+   * 인코딩 중에 같은 이름의 파일이 생겼으면 새 이름을 고른다.
+   */
+  private commitOutput(job: Job, tempPath: string, log: (msg: string) => void) {
+    let finalPath = job.outputPath;
+    if (fs.existsSync(finalPath)) {
+      finalPath = this.pickOutputPath(job);
+      log(`[output] 같은 이름의 파일이 생겨 새 이름으로 저장: ${finalPath}`);
+    }
+    fs.renameSync(tempPath, finalPath);
+    this.tempOutputs.delete(job.id);
+    job.outputPath = finalPath;
+  }
+
+  /** 이 작업이 만든 임시 파일만 지운다. 원본과 기존 출력 파일은 건드리지 않는다. */
+  private removeTempOutput(job: Job) {
+    const tempPath = this.tempOutputs.get(job.id);
+    if (!tempPath) return;
+    this.tempOutputs.delete(job.id);
     try {
-      if (fs.existsSync(job.outputPath)) {
-        fs.unlinkSync(job.outputPath);
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
       }
     } catch (error) {
-      console.warn("[queue] failed to remove output", job.outputPath, error);
+      console.warn("[queue] failed to remove temp output", tempPath, error);
     }
   }
 
@@ -297,16 +362,6 @@ export class JobQueue extends EventEmitter {
     } catch (error) {
       console.warn("[queue] failed to write logs", error);
     }
-  }
-
-  private probeDurationMs(inputPath: string): number | undefined {
-    try {
-      const stat = fs.statSync(inputPath);
-      if (!stat.isFile()) return undefined;
-    } catch {
-      return undefined;
-    }
-    return this.ffmpeg.probeDurationMs?.(inputPath);
   }
 
   private ensureCaffeinate() {
