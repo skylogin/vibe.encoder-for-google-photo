@@ -62,13 +62,6 @@ export interface ProgressSnapshot {
   speed?: number;
 }
 
-export interface MetadataDiff {
-  tag: string;
-  original?: string;
-  encoded?: string;
-  status: "match" | "mismatch" | "missing";
-}
-
 export interface ToolPaths {
   ffmpeg: string;
   ffprobe: string;

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { UiOptions } from "../types.js";
+import { DEFAULT_VT_QUALITY, X265_PRESETS } from "../../../common/defaults.js";
 
 interface OptionsLayerProps {
   options: UiOptions;
@@ -62,7 +63,7 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
           {isVt && (
             <LabeledRange
               label="VideoToolbox 품질"
-              value={options.vtQuality ?? 65}
+              value={options.vtQuality ?? DEFAULT_VT_QUALITY}
               min={1}
               max={100}
               step={1}
@@ -91,7 +92,7 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
                 onChange={(e) => onChange({ ...options, preset: e.target.value })}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-2 text-slate-100"
               >
-                {["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow"].map((p) => (
+                {X265_PRESETS.map((p) => (
                   <option key={p} value={p}>
                     {p}
                   </option>

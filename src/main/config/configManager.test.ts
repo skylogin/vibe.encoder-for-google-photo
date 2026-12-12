@@ -1,0 +1,58 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
+import { ConfigManager } from "./configManager.js";
+
+const dirs: string[] = [];
+const tmpDir = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "encoder-config-"));
+  dirs.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  dirs.splice(0).forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
+});
+
+describe("ConfigManager", () => {
+  it("파일이 없으면 기본값으로 만든다", () => {
+    const dir = tmpDir();
+    const config = new ConfigManager(dir);
+    expect(config.getEncodeOptions()).toEqual(DEFAULT_ENCODE_OPTIONS);
+    expect(fs.existsSync(path.join(dir, "config.json"))).toBe(true);
+  });
+
+  it("저장한 옵션을 다음 실행에서 읽는다", () => {
+    const dir = tmpDir();
+    new ConfigManager(dir).setEncodeOptions({ ...DEFAULT_ENCODE_OPTIONS, crf: 20 });
+    expect(new ConfigManager(dir).getEncodeOptions().crf).toBe(20);
+  });
+
+  it("도구 경로를 읽고, 모르는 키는 지우지 않는다", () => {
+    const dir = tmpDir();
+    const file = path.join(dir, "config.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ffmpeg: { ffmpeg: "/opt/homebrew/bin/ffmpeg" }, presets: [1] })
+    );
+    const config = new ConfigManager(dir);
+    expect(config.getConfig().ffmpeg).toEqual({
+      ffmpeg: "/opt/homebrew/bin/ffmpeg",
+      ffprobe: "ffprobe",
+      exiftool: "exiftool"
+    });
+    config.setEncodeOptions(DEFAULT_ENCODE_OPTIONS);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).presets).toEqual([1]);
+  });
+
+  it("깨진 파일은 덮어쓰지 않고 기본값을 쓴다", () => {
+    const dir = tmpDir();
+    const file = path.join(dir, "config.json");
+    fs.writeFileSync(file, "{not json");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(new ConfigManager(dir).getEncodeOptions()).toEqual(DEFAULT_ENCODE_OPTIONS);
+    expect(fs.readFileSync(file, "utf8")).toBe("{not json");
+  });
+});

@@ -1,45 +1,67 @@
-import { contextBridge, ipcRenderer } from "electron";
-import type { Job } from "../common/types.js";
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type {
+  EncoderApi,
+  IpcChannel as IpcChannelMap,
+  JobLogEvent,
+  JobProgressEvent,
+  JobStatusEvent
+} from "../common/ipc.js";
 
-contextBridge.exposeInMainWorld("encoderApi", {
-  addJob: (job: Job) => ipcRenderer.invoke("queue:add", job),
-  cancelJob: (jobId: string) => ipcRenderer.invoke("queue:cancel", jobId),
-  deleteJob: (jobId: string) => ipcRenderer.invoke("queue:delete", jobId),
-  getJobLog: (jobId: string) => ipcRenderer.invoke("queue:getLog", jobId),
-  getMetadata: (filePath: string) => ipcRenderer.invoke("queue:getMetadata", filePath),
-  compareMetadata: (sourcePath: string, encodedPath: string) =>
-    ipcRenderer.invoke("queue:compareMetadata", sourcePath, encodedPath),
-  startQueue: () => ipcRenderer.invoke("queue:resume"),
-  pauseQueue: () => ipcRenderer.invoke("queue:pause"),
-  reorderQueue: (ids: string[]) => ipcRenderer.invoke("queue:reorder", ids),
-  startJob: (jobId: string) => ipcRenderer.invoke("queue:startJob", jobId),
-  onProgress: (listener: (event: unknown, payload: unknown) => void) =>
-    ipcRenderer.on("job:progress", listener),
-  onStatus: (listener: (event: unknown, payload: unknown) => void) =>
-    ipcRenderer.on("job:status", listener),
-  onLog: (listener: (event: unknown, payload: unknown) => void) =>
-    ipcRenderer.on("job:log", listener)
-});
+/**
+ * sandbox 안의 preload는 다른 파일을 require할 수 없다.
+ * 그래서 채널 이름을 여기 다시 적는다. 타입이 common/ipc.ts의 값과 같은지 검사한다.
+ */
+const IpcChannel: typeof IpcChannelMap = {
+  add: "queue:add",
+  pause: "queue:pause",
+  resume: "queue:resume",
+  setConcurrency: "queue:setConcurrency",
+  cancel: "queue:cancel",
+  delete: "queue:delete",
+  getLog: "queue:getLog",
+  getMetadata: "queue:getMetadata",
+  compareMetadata: "queue:compareMetadata",
+  reorder: "queue:reorder",
+  startJob: "queue:startJob",
+  getEncodeOptions: "config:getEncodeOptions",
+  setEncodeOptions: "config:setEncodeOptions",
+  progressEvent: "job:progress",
+  statusEvent: "job:status",
+  logEvent: "job:log"
+};
+
+/** 이벤트를 구독하고, 구독을 끊는 함수를 돌려준다. */
+const subscribe = <T>(channel: string, listener: (payload: T) => void) => {
+  const handler = (_event: IpcRendererEvent, payload: T) => listener(payload);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+};
+
+const api: EncoderApi = {
+  addJob: (request) => ipcRenderer.invoke(IpcChannel.add, request),
+  cancelJob: (jobId) => ipcRenderer.invoke(IpcChannel.cancel, jobId),
+  deleteJob: (jobId) => ipcRenderer.invoke(IpcChannel.delete, jobId),
+  getJobLog: (jobId) => ipcRenderer.invoke(IpcChannel.getLog, jobId),
+  getMetadata: (filePath) => ipcRenderer.invoke(IpcChannel.getMetadata, filePath),
+  compareMetadata: (sourcePath, encodedPath) =>
+    ipcRenderer.invoke(IpcChannel.compareMetadata, sourcePath, encodedPath),
+  startQueue: () => ipcRenderer.invoke(IpcChannel.resume),
+  pauseQueue: () => ipcRenderer.invoke(IpcChannel.pause),
+  reorderQueue: (ids) => ipcRenderer.invoke(IpcChannel.reorder, ids),
+  startJob: (jobId) => ipcRenderer.invoke(IpcChannel.startJob, jobId),
+  getEncodeOptions: () => ipcRenderer.invoke(IpcChannel.getEncodeOptions),
+  setEncodeOptions: (options) => ipcRenderer.invoke(IpcChannel.setEncodeOptions, options),
+  onProgress: (listener) => subscribe<JobProgressEvent>(IpcChannel.progressEvent, listener),
+  onStatus: (listener) => subscribe<JobStatusEvent>(IpcChannel.statusEvent, listener),
+  onLog: (listener) => subscribe<JobLogEvent>(IpcChannel.logEvent, listener)
+};
+
+contextBridge.exposeInMainWorld("encoderApi", api);
 
 declare global {
   interface Window {
-    encoderApi: {
-      addJob: (job: Job) => Promise<void>;
-      cancelJob: (jobId: string) => Promise<void>;
-      deleteJob: (jobId: string) => Promise<void>;
-      getJobLog: (jobId: string) => Promise<string[]>;
-      getMetadata: (filePath: string) => Promise<Record<string, unknown>>;
-      compareMetadata: (
-        sourcePath: string,
-        encodedPath: string
-      ) => Promise<{ source: Record<string, unknown>; encoded: Record<string, unknown> }>;
-      startQueue: () => Promise<void>;
-      pauseQueue: () => Promise<void>;
-      reorderQueue: (ids: string[]) => Promise<void>;
-      startJob: (jobId: string) => Promise<void>;
-      onProgress: (listener: (event: unknown, payload: unknown) => void) => void;
-      onStatus: (listener: (event: unknown, payload: unknown) => void) => void;
-      onLog: (listener: (event: unknown, payload: unknown) => void) => void;
-    };
+    encoderApi?: EncoderApi;
   }
 }
