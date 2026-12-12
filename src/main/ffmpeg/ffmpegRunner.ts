@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import type { Job, ProgressSnapshot } from "../../common/types.js";
 import { parseProgressLine } from "./progressParser.js";
+import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 
 export interface FfmpegOptions {
   ffmpegPath?: string;
@@ -28,10 +29,12 @@ export class FfmpegRunner {
     durationMs?: number
   ) {
     const startedAt = Date.now();
-    const args = this.buildArgs(job);
-    const nice = job.encodeOptions?.nice;
-    const command = nice !== undefined ? "nice" : this.ffmpegPath;
-    const commandArgs = nice !== undefined ? ["-n", String(nice), this.ffmpegPath, ...args] : args;
+    const args = buildFfmpegArgs(job, { crf: this.defaultCrf, preset: this.defaultPreset });
+    const { command, commandArgs } = buildSpawnCommand(
+      this.ffmpegPath,
+      args,
+      job.encodeOptions?.nice
+    );
 
     const stderrBuffer: string[] = [];
     const child = spawn(command, commandArgs, {
@@ -123,60 +126,6 @@ export class FfmpegRunner {
       }
     }
     return undefined;
-  }
-
-  private buildArgs(job: Job): string[] {
-    const preset = job.encodeOptions?.preset ?? job.preset?.preset ?? this.defaultPreset;
-    const crf = job.encodeOptions?.crf ?? job.preset?.crf ?? this.defaultCrf;
-    const threads = job.encodeOptions?.threads ?? job.preset?.threads;
-    const x265Params = job.encodeOptions?.x265Params ?? job.preset?.extraX265Params;
-    const tagHvc1 = job.encodeOptions?.tagHvc1 ?? true;
-
-    const args = [
-      "-hide_banner",
-      "-y",
-      "-progress",
-      "pipe:1",
-      "-i",
-      job.inputPath,
-      "-map",
-      "0",
-      "-map",
-      "-0:d",
-      "-c:v",
-      "libx265",
-      "-preset",
-      preset,
-      "-crf",
-      String(crf),
-      "-pix_fmt",
-      "yuv420p10le",
-      "-color_primaries",
-      "bt2020",
-      "-color_trc",
-      "smpte2084",
-      "-colorspace",
-      "bt2020nc",
-      "-tag:v",
-      tagHvc1 ? "hvc1" : "hevc",
-      "-c:a",
-      "copy",
-      "-map_metadata",
-      "0",
-      "-movflags",
-      "use_metadata_tags"
-    ];
-
-    if (threads) {
-      args.push("-threads", String(threads));
-    }
-
-    if (x265Params) {
-      args.push("-x265-params", x265Params);
-    }
-
-    args.push(job.outputPath);
-    return args;
   }
 }
 

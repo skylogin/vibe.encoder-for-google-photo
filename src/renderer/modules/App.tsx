@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ProgressSnapshot, Job } from "../../common/types.js";
 import type { UiJob, UiOptions } from "./types.js";
+import { buildOutputPath } from "../../common/outputPath.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
 import { QueueList } from "./components/QueueList.js";
@@ -256,15 +257,6 @@ const useIpcStatus = (setJobs: (jobs: UiJob[] | ((prev: UiJob[]) => UiJob[])) =>
   }, [setJobs]);
 };
 
-// 최신 logs 상태를 팝업에 반영
-const buildOutputPath = (inputPath: string, postfix: string) => {
-  const lastDot = inputPath.lastIndexOf(".");
-  if (lastDot === -1) return `${inputPath}${postfix}`;
-  const base = inputPath.slice(0, lastDot);
-  const ext = inputPath.slice(lastDot);
-  return `${base}${postfix}${ext}`;
-};
-
 const buildDiff = (
   source: Record<string, unknown>,
   encoded: Record<string, unknown>
@@ -297,7 +289,7 @@ const LogLayer = ({
   onClose: () => void;
   logLines: string[];
 }) => {
-  if (!job) return null;
+  // 훅은 조기 return보다 먼저 호출한다(훅 규칙).
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [expandedLatest, setExpandedLatest] = useState(false);
   useEffect(() => {
@@ -305,6 +297,7 @@ const LogLayer = ({
     if (!box) return;
     box.scrollTop = box.scrollHeight;
   }, [logLines]);
+  if (!job) return null;
   const latest = logLines[logLines.length - 1];
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">

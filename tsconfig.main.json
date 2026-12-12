@@ -6,6 +6,14 @@
     "rootDir": "src",
     "tsBuildInfoFile": ".tsbuildinfo.main"
   },
-  "include": ["src/main/**/*", "src/common/**/*"],
-  "exclude": ["src/renderer", "dist", "node_modules"]
+  "include": [
+    "src/main/**/*",
+    "src/common/**/*"
+  ],
+  "exclude": [
+    "src/renderer",
+    "dist",
+    "node_modules",
+    "src/**/*.test.ts"
+  ]
 }

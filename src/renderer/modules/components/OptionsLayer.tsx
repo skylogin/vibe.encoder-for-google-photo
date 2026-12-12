@@ -149,39 +149,6 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
   );
 };
 
-const LabeledField = ({
-  label,
-  value,
-  onChange,
-  min,
-  max,
-  type = "number"
-}: {
-  label: string;
-  value: number | string;
-  onChange: (v: number | string) => void;
-  min?: number;
-  max?: number;
-  type?: "number" | "text";
-}) => {
-  return (
-    <div>
-      <label className="flex justify-between mb-1 text-slate-300">
-        <span>{label}</span>
-        <span className="text-slate-200">{value}</span>
-      </label>
-      <input
-        type={type}
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(type === "number" ? Number(e.target.value) : e.target.value)}
-        className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100"
-      />
-    </div>
-  );
-};
-
 const LabeledRange = ({
   label,
   value,
