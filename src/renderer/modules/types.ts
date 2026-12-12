@@ -1,4 +1,4 @@
-import type { Job } from "../../common/types.js";
+import type { Job, VideoEncoder } from "../../common/types.js";
 
 export type UiJob = Job & { displayName: string };
 
@@ -13,4 +13,6 @@ export interface UiOptions {
   copyTimestamps: boolean;
   outputPostfix: string;
   runCaffeinate: boolean;
+  encoder?: VideoEncoder;
+  vtQuality?: number;
 }
