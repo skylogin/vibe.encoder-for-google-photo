@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "concurrently": "^8.2.2",
-    "electron": "^30.0.0",
+    "electron": "^45.7.0",
     "execa": "^8.0.1",
     "lucide-react": "^0.446.0",
     "react": "^18.3.1",

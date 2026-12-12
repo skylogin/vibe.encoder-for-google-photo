@@ -51,7 +51,8 @@ export const App = () => {
 
     const newJobs: UiJob[] = Array.from(files).map((file) => {
       const now = Date.now();
-      const srcPath = (file as File & { path?: string }).path ?? file.name;
+      // 경로를 얻지 못하면 빈 문자열이다. main이 절대 경로가 아니라며 거부하고, 화면에 실패로 보인다.
+      const srcPath = window.encoderApi?.getPathForFile(file) || file.name;
       // 화면 표시용 예상 경로다. 실제 경로는 main이 정해 상태 이벤트로 알려 준다.
       const outputPath = buildOutputPath(srcPath, options.outputPostfix);
       return {

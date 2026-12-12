@@ -53,6 +53,8 @@ export type Unsubscribe = () => void;
 
 /** preload가 window.encoderApi로 내보내는 API. */
 export interface EncoderApi {
+  /** 드롭·첨부한 파일의 실제 경로. Electron 32부터 File.path가 없어서 webUtils를 쓴다. */
+  getPathForFile: (file: File) => string;
   addJob: (request: AddJobRequest) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   deleteJob: (jobId: string) => Promise<void>;

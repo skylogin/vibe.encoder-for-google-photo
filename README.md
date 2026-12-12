@@ -2,6 +2,8 @@
 
 Electron 기반 HEVC/HDR10 인코더로, 아이폰 14/16 Pro 영상의 HDR 메타·EXIF/GPS를 100% 보존하며 Google Photos 업로드 호환을 목표로 합니다. FFmpeg(libx265) + exiftool을 감싼 데스크톱 앱이며, macOS 우선 개발 중입니다.
 
+Electron 45를 씁니다. macOS 12 이상이 필요합니다.
+
 ## 주요 기능
 - FFmpeg 인코딩: `libx265`, `-preset veryslow`, `-crf 24`, `yuv420p10le`, 원본 색 정보(아이폰 HLG, HDR10 PQ, SDR)를 ffprobe로 읽어 그대로 기록, `-tag:v hvc1`, 오디오 copy, `-map 0 -map_metadata 0 -movflags use_metadata_tags`
 - 전문가 옵션: `x265-params` 커스텀, threads(0=자동), nice, 출력 postfix(기본 `_ffp`), caffeinate 옵션

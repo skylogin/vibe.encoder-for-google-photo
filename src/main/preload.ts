@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
   EncoderApi,
   IpcChannel as IpcChannelMap,
@@ -40,6 +40,7 @@ const subscribe = <T>(channel: string, listener: (payload: T) => void) => {
 };
 
 const api: EncoderApi = {
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   addJob: (request) => ipcRenderer.invoke(IpcChannel.add, request),
   cancelJob: (jobId) => ipcRenderer.invoke(IpcChannel.cancel, jobId),
   deleteJob: (jobId) => ipcRenderer.invoke(IpcChannel.delete, jobId),
