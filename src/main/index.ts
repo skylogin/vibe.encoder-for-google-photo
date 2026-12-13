@@ -1,4 +1,4 @@
-import { app, BrowserWindow as ElectronBrowserWindow, ipcMain, powerSaveBlocker } from "electron";
+import { app, BrowserWindow as ElectronBrowserWindow, dialog, ipcMain, powerSaveBlocker } from "electron";
 import type { BrowserWindow } from "electron";
 import path from "node:path";
 import fs from "node:fs";
@@ -96,6 +96,40 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
-  queue.dispose();
+/**
+ * 앱 종료 처리.
+ * 1. 진행 중인 작업이 있으면 종료할지 묻는다.
+ * 2. 종료하면 ffmpeg·exiftool을 멈추고 임시 파일을 지운 뒤 끝낸다.
+ * 이렇게 하지 않으면 앱이 꺼진 뒤에도 ffmpeg가 계속 돌고 .encoding 파일이 남는다.
+ */
+let shutdownDone = false;
+let shutdownStarted = false;
+app.on("before-quit", (event) => {
+  if (shutdownDone) return;
+  event.preventDefault();
+  if (shutdownStarted) return;
+
+  if (queue.hasActiveJobs()) {
+    const options = {
+      type: "warning" as const,
+      buttons: ["종료", "취소"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "인코딩 중인 작업이 있습니다.",
+      detail: "종료하면 진행 중인 작업을 멈추고 임시 파일(.encoding)을 지웁니다. 원본과 완성된 결과물은 그대로 둡니다."
+    };
+    const choice = mainWindow
+      ? dialog.showMessageBoxSync(mainWindow, options)
+      : dialog.showMessageBoxSync(options);
+    if (choice !== 0) return;
+  }
+
+  shutdownStarted = true;
+  void queue
+    .shutdown()
+    .catch((error: unknown) => console.error("[app] shutdown failed", error))
+    .finally(() => {
+      shutdownDone = true;
+      app.quit();
+    });
 });

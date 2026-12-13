@@ -42,6 +42,13 @@ export class JobLogger {
     stream.end();
   }
 
+  /** 모든 스트림을 닫는다. 앱 종료 때 부른다. */
+  closeAll() {
+    [...this.streams.keys()].forEach((id) => this.close(id));
+    this.allStream?.end();
+    this.allStream = null;
+  }
+
   async read(job: Job | undefined): Promise<string[]> {
     if (!job) return [];
     if (job.logPath) {
