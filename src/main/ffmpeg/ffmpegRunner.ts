@@ -1,13 +1,21 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Job, ProgressSnapshot } from "../../common/types.js";
 import { parseProgressLine } from "./progressParser.js";
 import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import { probeMedia, type ColorInfo, type MediaInfo } from "./mediaProbe.js";
 
 export interface FfmpegOptions {
   ffmpegPath?: string;
   defaultCrf?: number;
   defaultPreset?: string;
+}
+
+export interface RunOptions {
+  durationMs?: number;
+  /** 실제로 쓸 파일 경로(임시 파일). */
+  outputPath?: string;
+  color?: ColorInfo;
 }
 
 export class FfmpegRunner {
@@ -26,10 +34,15 @@ export class FfmpegRunner {
     job: Job,
     onProgress: (progress: ProgressSnapshot) => void,
     onLog?: (message: string) => void,
-    durationMs?: number
+    runOptions: RunOptions = {}
   ) {
+    const { durationMs } = runOptions;
     const startedAt = Date.now();
-    const args = buildFfmpegArgs(job, { crf: this.defaultCrf, preset: this.defaultPreset });
+    const args = buildFfmpegArgs(
+      job,
+      { crf: this.defaultCrf, preset: this.defaultPreset },
+      { outputPath: runOptions.outputPath, color: runOptions.color }
+    );
     const { command, commandArgs } = buildSpawnCommand(
       this.ffmpegPath,
       args,
@@ -99,33 +112,9 @@ export class FfmpegRunner {
     return this.running.has(jobId);
   }
 
-  probeDurationMs(inputPath: string): number | undefined {
-    const candidates = [
-      this.ffmpegPath.replace("ffmpeg", "ffprobe"),
-      "ffprobe"
-    ];
-    for (const cmd of candidates) {
-      try {
-        const probe = spawnSync(cmd, [
-          "-v",
-          "error",
-          "-show_entries",
-          "format=duration",
-          "-of",
-          "default=noprint_wrappers=1:nokey=1",
-          inputPath
-        ]);
-        if (probe.status !== 0) continue;
-        const out = probe.stdout?.toString().trim();
-        const durSec = out ? Number(out) : NaN;
-        if (!Number.isNaN(durSec)) {
-          return Math.round(durSec * 1000);
-        }
-      } catch (error) {
-        console.warn("[ffmpeg] duration probe failed for", cmd, error);
-      }
-    }
-    return undefined;
+  /** ffprobe로 길이와 색 정보를 비동기로 읽는다. */
+  probe(inputPath: string, onWarn?: (message: string) => void): Promise<MediaInfo> {
+    return probeMedia(this.ffmpegPath, inputPath, onWarn);
   }
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { buildExifCopyArgs } from "./exifArgs.js";
 
 export class ExifService {
   private readonly exiftoolPath: string;
@@ -8,39 +9,23 @@ export class ExifService {
     this.exiftoolPath = exiftoolPath;
   }
 
+  /**
+   * 메타 복사와 파일 시각 복사를 exiftool 한 번으로 실행한다.
+   * exiftool은 메타를 쓸 때 파일 전체를 다시 쓰므로 실행 횟수를 줄인다.
+   */
   async cloneAndVerify(
     inputPath: string,
     outputPath: string,
     options?: { copyMetadata?: boolean; copyTimestamps?: boolean }
   ) {
-    if (options?.copyMetadata !== false) {
-      await this.copyAllMetadata(inputPath, outputPath);
-    }
-    if (options?.copyTimestamps !== false) {
-      await this.copyTimestampsFromCreateDate(inputPath, outputPath);
+    const args = buildExifCopyArgs(inputPath, outputPath, {
+      copyMetadata: options?.copyMetadata !== false,
+      copyTimestamps: options?.copyTimestamps !== false
+    });
+    if (args) {
+      await this.run(args, "metadata copy failed", { inputPath, outputPath, step: "meta-copy" });
     }
     await this.verify(inputPath, outputPath);
-  }
-
-  async copyAllMetadata(inputPath: string, outputPath: string) {
-    const args = ["-overwrite_original", "-TagsFromFile", inputPath, "-All:All", outputPath];
-    await this.run(args, "metadata copy failed", { inputPath, outputPath, step: "meta-copy" });
-  }
-
-  async copyTimestampsFromCreateDate(inputPath: string, outputPath: string) {
-    const args = [
-      "-overwrite_original",
-      "-TagsFromFile",
-      inputPath,
-      "-FileModifyDate<CreateDate",
-      "-FileCreateDate<CreateDate",
-      outputPath
-    ];
-    await this.run(args, "timestamp copy failed", {
-      inputPath,
-      outputPath,
-      step: "timestamp-copy"
-    });
   }
 
   async verify(_inputPath: string, _outputPath: string) {

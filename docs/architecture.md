@@ -52,12 +52,13 @@ Main (Electron)
 ## 기본 FFmpeg/Exif 옵션 (UI 기본값)
 - `-c:v libx265 -preset veryslow -crf 24 -pix_fmt yuv420p10le`
 - `-x265-params "bframes=8:ref=6:rc-lookahead=60:aq-mode=3:aq-strength=1.2:psy-rd=2.0:psy-rdoq=1.0:rd=4.0"`
-- HDR 메타 유지: `-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -tag:v hvc1`
+- 색 정보: ffprobe로 원본의 `color_primaries`/`color_transfer`/`color_space`를 읽어 그대로 `-color_primaries`/`-color_trc`/`-colorspace`로 넘긴다(아이폰 HDR은 HLG=`arib-std-b67`). 원본에 값이 없으면 넣지 않는다. `-tag:v hvc1`
 - 오디오: `-c:a copy`
 - 메타데이터: `-map 0 -map_metadata 0 -movflags use_metadata_tags`
 - 스레드/우선순위: `-threads <ui>`, `nice <ui>`
-- 출력명: 원본 확장자 유지 + postfix(`_ffp` 기본)
-- 메타 복사: `exiftool -TagsFromFile <src> -All:All` + 생성/수정시각을 촬영일로 덮기
+- 출력명: 원본 확장자 유지 + postfix(`_ffp` 기본). main이 최종 경로를 정한다. 원본·기존 파일·다른 작업 경로와 겹치면 ` (n)`을 붙인다
+- 임시 파일: `<최종이름>.encoding.<확장자>`에 쓰고 메타 복사 후 최종 이름으로 바꾼다. 취소·실패 시 임시 파일만 지운다
+- 메타 복사: `exiftool -TagsFromFile <src> -All:All` + 생성/수정시각을 촬영일로 덮기(한 번 실행)
 - 전원 유지: 옵션이 true일 때 `caffeinate -dias` 실행 후 마지막 작업 종료 시 해제
 
 ## 참고/추가 예정
