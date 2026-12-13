@@ -1,16 +1,6 @@
-import type { Job } from "../../common/types.js";
+import type { EncodeOptions, Job } from "../../common/types.js";
 
 export type UiJob = Job & { displayName: string };
 
-export interface UiOptions {
-  crf: number;
-  preset: string;
-  threads: number;
-  nice: number;
-  x265Params: string;
-  tagHvc1: boolean;
-  copyMetadata: boolean;
-  copyTimestamps: boolean;
-  outputPostfix: string;
-  runCaffeinate: boolean;
-}
+/** 화면의 옵션 값. main과 같은 타입을 쓴다. */
+export type UiOptions = EncodeOptions;

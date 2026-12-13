@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { IMPORTANT_METADATA_KEYS } from "../../../common/metadataDiff.js";
 
 export const MetadataLayer = ({
   title,
@@ -101,35 +102,8 @@ const splitMetadata = (data: Record<string, unknown> | null) => {
   const lon = data["GPSLongitude"];
   push("GPS", lat !== undefined && lon !== undefined ? `${lat}, ${lon}` : undefined);
 
-  const usedKeys = new Set<string>([
-    "SourceFile",
-    "FileName",
-    "FileSize",
-    "CreateDate",
-    "FileCreateDate",
-    "ModifyDate",
-    "FileModifyDate",
-    "FileType",
-    "MIMEType",
-    "FileTypeExtension",
-    "FileExtension",
-    "Duration",
-    "MediaDuration",
-    "ImageWidth",
-    "ImageHeight",
-    "SourceImageWidth",
-    "SourceImageHeight",
-    "VideoCodec",
-    "CompressorName",
-    "Compression",
-    "CodecID",
-    "Make",
-    "Model",
-    "GPSLatitude",
-    "GPSLongitude"
-  ]);
   const others = Object.entries(data)
-    .filter(([k]) => !usedKeys.has(k))
+    .filter(([k]) => !IMPORTANT_METADATA_KEYS.has(k))
     .map(([key, value]) => ({ key, value }));
 
   return { important, others };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "../../common/types.js";
-import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import { buildColorArgs, buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 
 const baseJob = (overrides: Partial<Job> = {}): Job => ({
   id: "job-1",
@@ -62,9 +62,79 @@ describe("buildFfmpegArgs", () => {
   });
 });
 
+describe("인코더 선택", () => {
+  const opts = {
+    crf: 24,
+    preset: "veryslow",
+    threads: 2,
+    nice: 15,
+    x265Params: "bframes=8",
+    tagHvc1: true,
+    copyMetadata: true,
+    copyTimestamps: true,
+    outputPostfix: "_ffp",
+    runCaffeinate: true
+  };
+
+  it("기본은 libx265이고 stderr 통계 줄을 끈다", () => {
+    const args = buildFfmpegArgs(baseJob({ encodeOptions: opts }), defaults);
+    expect(valueAfter(args, "-c:v")).toBe("libx265");
+    expect(args).toContain("-nostats");
+    expect(valueAfter(args, "-pix_fmt")).toBe("yuv420p10le");
+  });
+
+  it("VideoToolbox를 고르면 crf·preset·x265-params 대신 품질 값을 쓴다", () => {
+    const args = buildFfmpegArgs(
+      baseJob({ encodeOptions: { ...opts, encoder: "hevc_videotoolbox", vtQuality: 70 } }),
+      defaults
+    );
+    expect(valueAfter(args, "-c:v")).toBe("hevc_videotoolbox");
+    expect(valueAfter(args, "-q:v")).toBe("70");
+    expect(valueAfter(args, "-pix_fmt")).toBe("p010le");
+    expect(args).not.toContain("-crf");
+    expect(args).not.toContain("-x265-params");
+  });
+
+  it("threads가 0이면 ffmpeg 자동 선택에 맡긴다", () => {
+    const args = buildFfmpegArgs(baseJob({ encodeOptions: { ...opts, threads: 0 } }), defaults);
+    expect(args).not.toContain("-threads");
+  });
+});
+
+describe("색 정보", () => {
+  it("아이폰 HLG 원본이면 HLG로 기록한다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, {
+      color: { primaries: "bt2020", transfer: "arib-std-b67", space: "bt2020nc" }
+    });
+    expect(valueAfter(args, "-color_trc")).toBe("arib-std-b67");
+    expect(valueAfter(args, "-color_primaries")).toBe("bt2020");
+    expect(valueAfter(args, "-colorspace")).toBe("bt2020nc");
+  });
+
+  it("SDR 원본을 HDR(PQ)로 표시하지 않는다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, {
+      color: { primaries: "bt709", transfer: "bt709", space: "bt709" }
+    });
+    expect(args).not.toContain("smpte2084");
+    expect(valueAfter(args, "-color_trc")).toBe("bt709");
+  });
+
+  it("색 정보를 모르면 색 인자를 넣지 않는다", () => {
+    expect(buildColorArgs(undefined)).toEqual([]);
+    expect(buildColorArgs({ transfer: "smpte2084" })).toEqual(["-color_trc", "smpte2084"]);
+    const args = buildFfmpegArgs(baseJob(), defaults);
+    expect(args).not.toContain("-color_trc");
+  });
+
+  it("임시 출력 경로를 받으면 그 경로에 쓴다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, { outputPath: "/in/x.encoding.MOV" });
+    expect(args.at(-1)).toBe("/in/x.encoding.MOV");
+  });
+});
+
 describe("buildSpawnCommand", () => {
   it("nice 값이 있으면 nice로 감싼다", () => {
-    expect(buildSpawnCommand("ffmpeg", ["-i", "a"], 15)).toEqual({
+    expect(buildSpawnCommand("ffmpeg", ["-i", "a"], 15, "darwin")).toEqual({
       command: "nice",
       commandArgs: ["-n", "15", "ffmpeg", "-i", "a"]
     });
@@ -73,6 +143,13 @@ describe("buildSpawnCommand", () => {
   it("nice 값이 없으면 ffmpeg를 바로 실행한다", () => {
     expect(buildSpawnCommand("ffmpeg", ["-i", "a"], undefined)).toEqual({
       command: "ffmpeg",
+      commandArgs: ["-i", "a"]
+    });
+  });
+
+  it("Windows에서는 nice를 쓰지 않는다", () => {
+    expect(buildSpawnCommand("ffmpeg.exe", ["-i", "a"], 15, "win32")).toEqual({
+      command: "ffmpeg.exe",
       commandArgs: ["-i", "a"]
     });
   });

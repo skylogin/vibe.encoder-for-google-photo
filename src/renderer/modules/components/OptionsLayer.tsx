@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { UiOptions } from "../types.js";
+import { DEFAULT_VT_QUALITY, X265_PRESETS } from "../../../common/defaults.js";
 
 interface OptionsLayerProps {
   options: UiOptions;
@@ -9,6 +10,8 @@ interface OptionsLayerProps {
 }
 
 export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLayerProps) => {
+  const encoder = options.encoder ?? "libx265";
+  const isVt = encoder === "hevc_videotoolbox";
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -36,7 +39,40 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
         </div>
 
         <div className="space-y-4 text-sm">
-          <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="flex justify-between mb-1 text-slate-300">
+              <span>인코더</span>
+            </label>
+            <select
+              value={encoder}
+              onChange={(e) =>
+                onChange({ ...options, encoder: e.target.value as UiOptions["encoder"] })
+              }
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-2 text-slate-100"
+            >
+              <option value="libx265">libx265 (소프트웨어, 고화질·느림, 기본)</option>
+              <option value="hevc_videotoolbox">VideoToolbox (macOS 하드웨어, 빠름)</option>
+            </select>
+            {isVt && (
+              <div className="text-[11px] text-amber-300/80 mt-1">
+                하드웨어 인코딩은 훨씬 빠르지만 같은 크기에서 화질이 낮습니다. 품질 모드는 Apple Silicon에서만 동작합니다.
+              </div>
+            )}
+          </div>
+
+          {isVt && (
+            <LabeledRange
+              label="VideoToolbox 품질"
+              value={options.vtQuality ?? DEFAULT_VT_QUALITY}
+              min={1}
+              max={100}
+              step={1}
+              unit=""
+              onChange={(v) => onChange({ ...options, vtQuality: v })}
+            />
+          )}
+
+          <div className={`grid grid-cols-2 gap-4 ${isVt ? "opacity-40 pointer-events-none" : ""}`}>
             <LabeledRange
               label="CRF"
               value={options.crf}
@@ -56,7 +92,7 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
                 onChange={(e) => onChange({ ...options, preset: e.target.value })}
                 className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-2 text-slate-100"
               >
-                {["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow"].map((p) => (
+                {X265_PRESETS.map((p) => (
                   <option key={p} value={p}>
                     {p}
                   </option>
@@ -67,9 +103,9 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
 
           <div className="grid grid-cols-2 gap-4">
             <LabeledRange
-              label="Threads"
+              label="Threads (0 = 자동)"
               value={options.threads}
-              min={1}
+              min={0}
               max={32}
               step={1}
               unit=""
@@ -86,7 +122,7 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
             />
           </div>
 
-          <div>
+          <div className={isVt ? "opacity-40 pointer-events-none" : ""}>
             <label className="flex justify-between mb-1 text-slate-300">
               <span>x265 params</span>
             </label>

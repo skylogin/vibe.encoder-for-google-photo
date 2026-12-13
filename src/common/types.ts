@@ -33,6 +33,8 @@ export interface EncoderPreset {
   extraX265Params?: string;
 }
 
+export type VideoEncoder = "libx265" | "hevc_videotoolbox";
+
 export interface EncodeOptions {
   crf: number;
   preset: string;
@@ -44,6 +46,10 @@ export interface EncodeOptions {
   copyTimestamps: boolean;
   outputPostfix: string;
   runCaffeinate: boolean;
+  /** 없으면 libx265. */
+  encoder?: VideoEncoder;
+  /** hevc_videotoolbox 품질(1~100). */
+  vtQuality?: number;
 }
 
 export interface ProgressSnapshot {
@@ -54,13 +60,6 @@ export interface ProgressSnapshot {
   sizeBytes?: number;
   etaMs?: number;
   speed?: number;
-}
-
-export interface MetadataDiff {
-  tag: string;
-  original?: string;
-  encoded?: string;
-  status: "match" | "mismatch" | "missing";
 }
 
 export interface ToolPaths {

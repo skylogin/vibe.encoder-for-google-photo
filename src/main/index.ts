@@ -5,16 +5,28 @@ import fs from "node:fs";
 import { JobQueue } from "./queue/jobQueue.js";
 import { registerQueueIpc } from "./ipc/queueIpc.js";
 import { ConfigManager } from "./config/configManager.js";
+import { PowerGuard } from "./power/powerGuard.js";
+import { IpcChannel, type JobStatusEvent } from "../common/ipc.js";
 
 let mainWindow: BrowserWindow | null = null;
-let psBlockerId: number | null = null;
 
-const queue = new JobQueue();
-// TODO(13번): 설정을 큐와 renderer에 연결한다. 지금은 설정 파일만 만든다.
-const _configManager = new ConfigManager();
+/**
+ * 설정과 로그는 사용자 데이터 폴더에 둔다.
+ * 실행 위치(process.cwd())는 패키징하면 쓸 수 없는 곳일 수 있다.
+ * ENCODER_CONFIG_DIR가 있으면 설정은 그 폴더를 쓴다.
+ */
+const userDataDir = app.getPath("userData");
+const config = new ConfigManager(process.env.ENCODER_CONFIG_DIR ?? userDataDir);
+const queue = new JobQueue({
+  logsDir: path.join(userDataDir, "logs"),
+  tools: config.getConfig().ffmpeg,
+  // 잠자기 방지는 인코딩하는 동안만 켠다.
+  power: new PowerGuard({ blocker: powerSaveBlocker })
+});
+queue.setMaxConcurrency(config.getConfig().concurrency);
 
-// __dirname is available in CommonJS output
-const appRoot = process.cwd();
+// 개발 실행(electron .)과 패키징 모두 앱 폴더 기준으로 찾는다.
+const appRoot = app.getAppPath();
 const rendererDist = path.join(appRoot, "dist", "renderer", "index.html");
 const rendererFallback = path.join(appRoot, "src", "renderer", "index.html");
 
@@ -34,7 +46,10 @@ const createWindow = async () => {
     backgroundColor: "#0f172a",
     webPreferences: {
       // Preload is compiled to JS in dist/main/main
-      preload: path.join(__dirname, "preload.js")
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
     }
   });
 
@@ -52,29 +67,20 @@ const createWindow = async () => {
   }
 };
 
-const ensureWakeLock = () => {
-  if (psBlockerId !== null) return;
-  psBlockerId = powerSaveBlocker.start("prevent-app-suspension");
-};
-
-const releaseWakeLock = () => {
-  if (psBlockerId === null) return;
-  powerSaveBlocker.stop(psBlockerId);
-  psBlockerId = null;
-};
-
 app.whenReady().then(async () => {
+  registerQueueIpc(ipcMain, queue, config);
   await createWindow();
-  registerQueueIpc(ipcMain, queue);
-  ensureWakeLock();
   queue.on("progress", (job, progress) => {
-    mainWindow?.webContents.send("job:progress", { id: job.id, progress });
+    mainWindow?.webContents.send(IpcChannel.progressEvent, { id: job.id, progress });
   });
   queue.on("status", (job) => {
-    mainWindow?.webContents.send("job:status", job);
+    // 로그는 job:log로 따로 보낸다. 상태 이벤트에는 넣지 않는다.
+    const { logs: _logs, ...statusPayload } = job;
+    const payload: JobStatusEvent = statusPayload;
+    mainWindow?.webContents.send(IpcChannel.statusEvent, payload);
   });
   queue.on("log", (job, message) => {
-    mainWindow?.webContents.send("job:log", { id: job.id, message });
+    mainWindow?.webContents.send(IpcChannel.logEvent, { id: job.id, message });
   });
 
   app.on("activate", () => {
@@ -85,8 +91,11 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
-  releaseWakeLock();
   if (process.platform !== "darwin") {
     app.quit();
   }
+});
+
+app.on("before-quit", () => {
+  queue.dispose();
 });

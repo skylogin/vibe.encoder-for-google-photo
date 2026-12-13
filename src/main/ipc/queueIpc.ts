@@ -1,23 +1,57 @@
-import { IpcMain } from "electron";
-import type { Job } from "../../common/types.js";
-import { JobQueue } from "../queue/jobQueue.js";
+import type { IpcMain } from "electron";
+import { IpcChannel } from "../../common/ipc.js";
+import type { JobQueue } from "../queue/jobQueue.js";
+import type { ConfigManager } from "../config/configManager.js";
+import {
+  parseAbsolutePath,
+  parseAddJobRequest,
+  parseString,
+  parseStringArray
+} from "./validate.js";
 
-export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue) => {
-  ipcMain.handle("queue:add", async (_event, job: Job) => {
-    queue.enqueue(job);
+/**
+ * renderer 요청을 받는다. 모든 입력값은 검사한 뒤에 큐로 넘긴다.
+ * 출력 경로는 renderer에서 받지 않는다. 큐가 정한다.
+ */
+export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: ConfigManager) => {
+  ipcMain.handle(IpcChannel.add, (_event, raw: unknown) => {
+    queue.enqueue(parseAddJobRequest(raw));
   });
 
-  ipcMain.handle("queue:pause", () => queue.pause());
-  ipcMain.handle("queue:resume", () => queue.resume());
-  ipcMain.handle("queue:setConcurrency", (_event, value: number) =>
-    queue.setMaxConcurrency(value)
+  ipcMain.handle(IpcChannel.pause, () => queue.pause());
+  ipcMain.handle(IpcChannel.resume, () => queue.resume());
+  ipcMain.handle(IpcChannel.setConcurrency, (_event, raw: unknown) => {
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 8) {
+      throw new Error("동시 작업 수가 잘못되었습니다.");
+    }
+    queue.setMaxConcurrency(raw);
+  });
+  ipcMain.handle(IpcChannel.cancel, (_event, raw: unknown) =>
+    queue.cancel(parseString(raw, "작업 id", 64))
   );
-  ipcMain.handle("queue:cancel", (_event, jobId: string) => queue.cancel(jobId));
-  ipcMain.handle("queue:delete", (_event, jobId: string) => queue.deleteJob(jobId));
-  ipcMain.handle("queue:getLog", (_event, jobId: string) => queue.readJobLog(jobId));
-  ipcMain.handle("queue:getMetadata", async (_event, filePath: string) =>
-    queue.readMetadata(filePath)
+  ipcMain.handle(IpcChannel.delete, (_event, raw: unknown) =>
+    queue.deleteJob(parseString(raw, "작업 id", 64))
   );
-  ipcMain.handle("queue:reorder", (_event, ids: string[]) => queue.reorderQueued(ids));
-  ipcMain.handle("queue:startJob", (_event, jobId: string) => queue.startJob(jobId));
+  ipcMain.handle(IpcChannel.getLog, (_event, raw: unknown) =>
+    queue.readJobLog(parseString(raw, "작업 id", 64))
+  );
+  ipcMain.handle(IpcChannel.getMetadata, (_event, raw: unknown) =>
+    queue.readMetadata(parseAbsolutePath(raw, "파일 경로"))
+  );
+  ipcMain.handle(IpcChannel.compareMetadata, (_event, rawSource: unknown, rawEncoded: unknown) =>
+    queue.compareMetadata(
+      parseAbsolutePath(rawSource, "원본 경로"),
+      parseAbsolutePath(rawEncoded, "결과물 경로")
+    )
+  );
+  ipcMain.handle(IpcChannel.reorder, (_event, raw: unknown) =>
+    queue.reorderQueued(parseStringArray(raw, "작업 id"))
+  );
+  ipcMain.handle(IpcChannel.startJob, (_event, raw: unknown) =>
+    queue.startJob(parseString(raw, "작업 id", 64))
+  );
+  ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());
+  ipcMain.handle(IpcChannel.setEncodeOptions, (_event, raw: unknown) =>
+    config.setEncodeOptions(raw)
+  );
 };
