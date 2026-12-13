@@ -306,6 +306,11 @@ export class JobQueue extends EventEmitter {
     pushLog(
       `[color] primaries=${media.color.primaries ?? "-"} transfer=${media.color.transfer ?? "-"} space=${media.color.space ?? "-"}`
     );
+    if (media.streams) {
+      const audio = media.streams.audio.map((i) => `#${i}`).join(", ") || "없음";
+      pushLog(`[streams] 영상 #${media.streams.video}, 오디오 ${audio}`);
+      media.streams.skipped.forEach((s) => pushLog(`[streams] 제외: ${s}`));
+    }
     if (this.canceling.has(job.id)) throw new Error("canceled before encode");
 
     await this.ffmpeg.run(
@@ -315,7 +320,7 @@ export class JobQueue extends EventEmitter {
         this.emit("progress", job, progress);
       },
       pushLog,
-      { durationMs, outputPath: tempPath, color: media.color }
+      { durationMs, outputPath: tempPath, color: media.color, streams: media.streams }
     );
 
     // ffmpeg 완료 시 진행률을 확정(ETA 제거)하여 UI에 잔여시간이 남지 않도록 한다.
@@ -357,6 +362,7 @@ export class JobQueue extends EventEmitter {
     }
 
     this.commitOutput(job, tempPath, pushLog);
+    this.checkOutputSize(job, pushLog);
     job.progress = { ...(job.progress ?? { outTimeMs: 0 }), percent: 100 };
     this.emit("progress", job, job.progress);
     this.transition(job, "done");
@@ -378,11 +384,12 @@ export class JobQueue extends EventEmitter {
   ) {
     try {
       const lost = await this.exif.verify(job.inputPath, tempPath, signal);
-      log(
-        lost.length === 0
-          ? "[verify] 주요 메타 확인 완료"
-          : `[verify] 경고: 원본의 메타가 결과물에 없거나 다릅니다: ${lost.join(", ")}`
-      );
+      if (lost.length === 0) {
+        log("[verify] 주요 메타 확인 완료");
+      } else {
+        log(`[verify] 경고: 원본의 메타가 결과물에 없거나 다릅니다: ${lost.join(", ")}`);
+        this.addWarning(job, `메타 누락: ${lost.join(", ")}`);
+      }
     } catch (error) {
       if (signal.aborted) throw error;
       log(`[verify] 메타 확인 실패(결과물은 유지): ${error instanceof Error ? error.message : String(error)}`);
@@ -392,6 +399,29 @@ export class JobQueue extends EventEmitter {
   /** 화면에 보낼 작업 목록. 로그 줄은 빼고 큐 순서대로 돌려준다. */
   listJobs(): JobStatusEvent[] {
     return this.jobs.map(({ logs: _logs, ...rest }) => ({ ...rest }));
+  }
+
+  /** 화면에 보일 경고를 남긴다. 결과물은 그대로 둔다. */
+  private addWarning(job: Job, message: string) {
+    job.warnings = [...(job.warnings ?? []), message];
+  }
+
+  /**
+   * 결과물이 원본보다 크면 경고한다.
+   * 이미 잘 압축된 영상은 다시 인코딩해도 커질 수 있다. 결과물은 지우지 않는다.
+   */
+  private checkOutputSize(job: Job, log: (msg: string) => void) {
+    try {
+      const inputSize = fs.statSync(job.inputPath).size;
+      const outputSize = fs.statSync(job.outputPath).size;
+      if (outputSize < inputSize) return;
+      const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)}MB`;
+      const message = `결과물(${mb(outputSize)})이 원본(${mb(inputSize)})보다 큽니다`;
+      log(`[size] 경고: ${message}. 원본을 그대로 쓰는 편이 나을 수 있습니다.`);
+      this.addWarning(job, message);
+    } catch (error) {
+      log(`[size] 크기 비교 실패: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   deleteJob(jobId: string) {

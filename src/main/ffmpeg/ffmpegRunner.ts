@@ -4,7 +4,7 @@ import type { Job, ProgressSnapshot } from "../../common/types.js";
 import { LineSplitter, ProgressParser, RingBuffer } from "./progressParser.js";
 import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
-import { probeMedia, type ColorInfo, type MediaInfo } from "./mediaProbe.js";
+import { probeMedia, type ColorInfo, type MediaInfo, type StreamSelection } from "./mediaProbe.js";
 
 export interface FfmpegOptions {
   ffmpegPath?: string;
@@ -20,6 +20,7 @@ export interface RunOptions {
   /** 실제로 쓸 파일 경로(임시 파일). */
   outputPath?: string;
   color?: ColorInfo;
+  streams?: StreamSelection;
 }
 
 /** 실패 메시지에 넣을 stderr 마지막 줄 수. */
@@ -53,7 +54,7 @@ export class FfmpegRunner {
     const args = buildFfmpegArgs(
       job,
       { crf: this.defaultCrf, preset: this.defaultPreset },
-      { outputPath: runOptions.outputPath, color: runOptions.color }
+      { outputPath: runOptions.outputPath, color: runOptions.color, streams: runOptions.streams }
     );
     const { command, commandArgs } = buildSpawnCommand(
       this.ffmpegPath,

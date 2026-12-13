@@ -22,6 +22,8 @@ export interface Job {
   progress?: ProgressSnapshot;
   logs?: string[];
   logPath?: string;
+  /** 작업은 끝났지만 확인이 필요한 점(메타 누락, 결과물이 더 큼 등). */
+  warnings?: string[];
 }
 
 export interface EncoderPreset {

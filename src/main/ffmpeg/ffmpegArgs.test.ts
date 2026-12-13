@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "../../common/types.js";
-import { buildColorArgs, buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import { buildColorArgs, buildFfmpegArgs, buildMapArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 
 const baseJob = (overrides: Partial<Job> = {}): Job => ({
   id: "job-1",
@@ -152,5 +152,22 @@ describe("buildSpawnCommand", () => {
       command: "ffmpeg.exe",
       commandArgs: ["-i", "a"]
     });
+  });
+});
+
+describe("buildMapArgs", () => {
+  it("고른 스트림만 담는다", () => {
+    expect(buildMapArgs({ video: 0, audio: [1, 3], skipped: [] })).toEqual([
+      "-map",
+      "0:0",
+      "-map",
+      "0:1",
+      "-map",
+      "0:3"
+    ]);
+  });
+
+  it("스트림 정보가 없으면 데이터 스트림만 빼고 전부 담는다", () => {
+    expect(buildMapArgs(undefined)).toEqual(["-map", "0", "-map", "-0:d"]);
   });
 });

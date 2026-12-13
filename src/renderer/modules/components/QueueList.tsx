@@ -135,6 +135,11 @@ const QueueRow = memo(function QueueRow({
           <div className="text-xs text-slate-500 truncate max-w-[420px]">
             {job.inputPath}
           </div>
+          {job.warnings?.map((warning) => (
+            <div key={warning} className="text-xs text-amber-300 truncate max-w-[420px]" title={warning}>
+              주의: {warning}
+            </div>
+          ))}
         </div>
         <div className="w-56 flex-shrink-0">
           <ProgressBar percent={percent} />

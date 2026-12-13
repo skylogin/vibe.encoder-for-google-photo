@@ -27,7 +27,10 @@ beforeAll(() => {
   callLog = path.join(binDir, "calls.log");
   writeScript(
     "ffprobe",
-    `echo '{"format":{"duration":"2.0"},"streams":[{"codec_type":"video","color_primaries":"bt2020","color_transfer":"arib-std-b67","color_space":"bt2020nc"}]}'`
+    [
+      `if [ -n "${"$"}{FFPROBE_JSON}" ]; then echo "${"$"}{FFPROBE_JSON}"; exit 0; fi`,
+      `echo '{"format":{"duration":"2.0"},"streams":[{"codec_type":"video","color_primaries":"bt2020","color_transfer":"arib-std-b67","color_space":"bt2020nc"}]}'`
+    ].join("\n")
   );
   writeScript(
     "ffmpeg",
@@ -68,6 +71,7 @@ beforeEach(() => {
   delete process.env.EXIF_SLEEP;
   delete process.env.FFMPEG_SLEEP;
   delete process.env.FFMPEG_IGNORE_TERM;
+  delete process.env.FFPROBE_JSON;
 });
 
 const queues: JobQueue[] = [];
@@ -348,5 +352,53 @@ describe("JobQueue 일시정지·동시 실행·종료", () => {
     expect((await done).state).toBe("canceled");
     expect(Date.now() - started).toBeLessThan(3000);
     expect(fs.readdirSync(workDir)).toEqual(["F.MOV"]);
+  });
+});
+
+describe("JobQueue 스트림·크기", () => {
+  it("모르는 오디오 트랙은 빼고 인코딩하고 로그에 남긴다", async () => {
+    process.env.FFPROBE_JSON = JSON.stringify({
+      format: { duration: "2.0" },
+      streams: [
+        { index: 0, codec_type: "video", codec_name: "hevc" },
+        { index: 1, codec_type: "audio", codec_name: "aac" },
+        { index: 2, codec_type: "audio", codec_tag_string: "apac" }
+      ]
+    });
+    const input = path.join(workDir, "G.MOV");
+    fs.writeFileSync(input, "original");
+    const queue = newQueue();
+    const partial = makeJob(input, "_ffp");
+    const logs: string[] = [];
+    queue.on("log", (job, message) => {
+      if (job.id === partial.id) logs.push(message);
+    });
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    expect((await done).state).toBe("done");
+
+    const ffmpegCall = fs.readFileSync(callLog, "utf8").split("\n").find((c) => c.startsWith("ffmpeg"));
+    expect(ffmpegCall).toContain("-map 0:0 -map 0:1 ");
+    expect(ffmpegCall).not.toContain("0:2");
+    expect(logs.some((l) => l.includes("[streams] 제외: #2 audio apac"))).toBe(true);
+  });
+
+  it("결과물이 원본보다 크면 경고를 남기고, 작으면 남기지 않는다", async () => {
+    const big = path.join(workDir, "H.MOV");
+    const small = path.join(workDir, "I.MOV");
+    fs.writeFileSync(big, "x".repeat(1000));
+    fs.writeFileSync(small, "x");
+    const queue = newQueue();
+    const a = makeJob(big, "_ffp");
+    const b = makeJob(small, "_ffp");
+    const doneA = waitForFinal(queue, a.id!);
+    const doneB = waitForFinal(queue, b.id!);
+    queue.enqueue(a);
+    queue.enqueue(b);
+    expect((await doneA).warnings ?? []).toEqual([]);
+    const jobB = await doneB;
+    expect(jobB.state).toBe("done");
+    expect(jobB.warnings?.[0]).toContain("원본");
+    expect(fs.existsSync(jobB.outputPath)).toBe(true);
   });
 });
