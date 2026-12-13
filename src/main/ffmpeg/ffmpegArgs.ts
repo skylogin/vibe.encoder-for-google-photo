@@ -72,10 +72,10 @@ export const buildFfmpegArgs = (
   extras: FfmpegArgExtras = {}
 ): string[] => {
   const opts = job.encodeOptions;
-  const preset = opts?.preset ?? job.preset?.preset ?? defaults.preset;
-  const crf = opts?.crf ?? job.preset?.crf ?? defaults.crf;
-  const threads = opts?.threads ?? job.preset?.threads;
-  const x265Params = opts?.x265Params ?? job.preset?.extraX265Params;
+  const preset = opts?.preset ?? defaults.preset;
+  const crf = opts?.crf ?? defaults.crf;
+  const threads = opts?.threads;
+  const x265Params = opts?.x265Params;
   const tagHvc1 = opts?.tagHvc1 ?? true;
   const encoder = opts?.encoder ?? "libx265";
 

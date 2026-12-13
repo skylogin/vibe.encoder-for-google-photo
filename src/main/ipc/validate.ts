@@ -2,7 +2,7 @@ import path from "node:path";
 import type { AddJobRequest } from "../../common/ipc.js";
 import type { EncodeOptions, VideoEncoder } from "../../common/types.js";
 import { DEFAULT_ENCODE_OPTIONS, DEFAULT_VT_QUALITY, X265_PRESETS } from "../../common/defaults.js";
-import { sanitizePostfix } from "../queue/outputPaths.js";
+import { sanitizePostfix } from "../../common/outputPath.js";
 
 /**
  * renderer에서 온 값은 믿지 않는다.
