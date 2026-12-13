@@ -1,17 +1,7 @@
 import path from "node:path";
+import { buildOutputPath, sanitizePostfix } from "../../common/outputPath.js";
 
-/**
- * postfix에서 경로 구분자와 제어 문자를 지운다.
- * 이렇게 하면 출력 파일이 다른 폴더로 나가지 않는다.
- */
-export const sanitizePostfix = (postfix: string): string =>
-  // eslint-disable-next-line no-control-regex
-  postfix.replace(/[/\\\u0000-\u001f]/g, "").slice(0, 64);
-
-const splitExt = (filePath: string) => {
-  const ext = path.extname(filePath);
-  return { base: ext ? filePath.slice(0, -ext.length) : filePath, ext };
-};
+export { sanitizePostfix };
 
 /** 대소문자를 구분하지 않는 파일 시스템(macOS, Windows)을 고려해 같은 경로인지 본다. */
 export const isSamePath = (a: string, b: string, platform: NodeJS.Platform = process.platform) => {
@@ -47,7 +37,6 @@ export const resolveOutputPath = ({
     throw new Error(`입력 경로가 절대 경로가 아닙니다: ${inputPath}`);
   }
   const reservedList = [...reserved];
-  const { base, ext } = splitExt(inputPath);
   const safePostfix = sanitizePostfix(postfix);
   const taken = (candidate: string) =>
     isSamePath(candidate, inputPath, platform) ||
@@ -55,10 +44,10 @@ export const resolveOutputPath = ({
     exists(candidate) ||
     exists(tempPathFor(candidate));
 
-  let candidate = `${base}${safePostfix}${ext}`;
+  let candidate = buildOutputPath(inputPath, safePostfix);
   for (let n = 1; taken(candidate); n++) {
     if (n > 999) throw new Error(`사용할 수 있는 출력 파일 이름이 없습니다: ${inputPath}`);
-    candidate = `${base}${safePostfix} (${n})${ext}`;
+    candidate = buildOutputPath(inputPath, `${safePostfix} (${n})`);
   }
   return candidate;
 };
@@ -67,7 +56,4 @@ export const resolveOutputPath = ({
  * 인코딩 중에 쓸 임시 파일 경로를 만든다.
  * ffmpeg가 컨테이너 형식을 확장자로 고르므로 원래 확장자를 끝에 유지한다.
  */
-export const tempPathFor = (finalPath: string): string => {
-  const { base, ext } = splitExt(finalPath);
-  return `${base}.encoding${ext}`;
-};
+export const tempPathFor = (finalPath: string): string => buildOutputPath(finalPath, ".encoding");

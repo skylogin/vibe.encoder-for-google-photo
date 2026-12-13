@@ -8,6 +8,7 @@ import { DEFAULT_ENCODE_OPTIONS, DEFAULT_TOOL_PATHS } from "../../common/default
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
 import { resolveOutputPath, tempPathFor } from "./outputPaths.js";
+import { reorderQueued } from "../../common/reorder.js";
 import { JobLogger } from "./jobLogger.js";
 
 interface QueueEvents {
@@ -102,7 +103,6 @@ export class JobQueue extends EventEmitter {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       state: "queued",
-      preset: partial.preset,
       progress: { percent: 0, outTimeMs: 0 },
       encodeOptions: partial.encodeOptions,
       logs: [],
@@ -118,22 +118,9 @@ export class JobQueue extends EventEmitter {
   }
 
   reorderQueued(idOrder: string[]) {
-    const queued = this.jobs.filter((j) => j.state === "queued");
-    const queuedMap = new Map(queued.map((j) => [j.id, j]));
-    const orderedQueued: Job[] = [];
-    idOrder.forEach((id) => {
-      const found = queuedMap.get(id);
-      if (found) {
-        orderedQueued.push(found);
-        queuedMap.delete(id);
-      }
-    });
-    // append any queued not in the provided order to preserve them
-    queuedMap.forEach((job) => orderedQueued.push(job));
-
-    const nonQueued = this.jobs.filter((j) => j.state !== "queued");
+    const reordered = reorderQueued(this.jobs, idOrder);
     this.jobs.length = 0;
-    this.jobs.push(...nonQueued, ...orderedQueued);
+    this.jobs.push(...reordered);
   }
 
   pause() {

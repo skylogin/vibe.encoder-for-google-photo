@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { UiJob, UiOptions } from "./types.js";
+import type { UiJob } from "./types.js";
 import { summarizeSkipped, VIDEO_EXTENSIONS } from "../../common/inputFilter.js";
 import { createQueuedJobs } from "./enqueue.js";
+import { reorderQueued } from "../../common/reorder.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
-import { mergeWithMainJobs } from "./jobList.js";
+import { useIpcStatus, usePreventWindowDrop, useRestoreJobs, useSavedOptions } from "./hooks.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
 import { QueueList } from "./components/QueueList.js";
 import { OptionsLayer } from "./components/OptionsLayer.js";
 import { MetadataLayer } from "./components/MetadataLayer.js";
 import { MetadataDiffLayer } from "./components/MetadataDiffLayer.js";
+import { LogLayer } from "./components/LogLayer.js";
 
 export const App = () => {
   const [jobs, setJobs] = useState<UiJob[]>([]);
@@ -139,7 +141,7 @@ export const App = () => {
   }, []);
 
   const reorder = useCallback((ids: string[]) => {
-    setJobs((prev) => reorderQueuedLocal(prev, ids));
+    setJobs((prev) => reorderQueued(prev, ids));
     window.encoderApi?.reorderQueue(ids);
   }, []);
 
@@ -225,184 +227,6 @@ export const App = () => {
           }}
         />
       )}
-    </div>
-  );
-};
-
-const reorderQueuedLocal = (jobs: UiJob[], idOrder: string[]) => {
-  const queued = jobs.filter((j) => j.state === "queued");
-  const map = new Map(queued.map((j) => [j.id, j]));
-  const ordered: UiJob[] = [];
-  idOrder.forEach((id) => {
-    const found = map.get(id);
-    if (found) {
-      ordered.push(found);
-      map.delete(id);
-    }
-  });
-  map.forEach((job) => ordered.push(job));
-  const nonQueued = jobs.filter((j) => j.state !== "queued");
-  return [...nonQueued, ...ordered];
-};
-
-const useIpcStatus = (
-  setJobs: (jobs: UiJob[] | ((prev: UiJob[]) => UiJob[])) => void,
-  onLogLine: (id: string, message: string) => void
-) => {
-  useEffect(() => {
-    const api = window.encoderApi;
-    if (!api) return;
-    const unsubscribers = [
-      api.onStatus((updated) => {
-        setJobs((prev) =>
-          prev.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
-        );
-      }),
-      api.onProgress((updated) => {
-        setJobs((prev) =>
-          prev.map((job) => (job.id === updated.id ? { ...job, progress: updated.progress } : job))
-        );
-      }),
-      api.onLog((payload) => onLogLine(payload.id, payload.message))
-    ];
-    // 다시 실행되거나 화면이 내려가면 구독을 끊는다. 개발 모드에서 이벤트가 두 번 오지 않는다.
-    return () => unsubscribers.forEach((off) => off());
-  }, [setJobs, onLogLine]);
-};
-
-/**
- * 화면을 새로 열면 main의 작업 목록을 받아 되살린다.
- * 창을 닫았다 열거나 새로고침해도 진행 중인 작업이 목록에 남는다.
- */
-const useRestoreJobs = (setJobs: (update: (prev: UiJob[]) => UiJob[]) => void) => {
-  useEffect(() => {
-    let active = true;
-    window.encoderApi
-      ?.listJobs()
-      .then((fromMain) => {
-        if (active) setJobs((prev) => mergeWithMainJobs(prev, fromMain));
-      })
-      .catch((error: unknown) => console.warn("[jobs] restore failed", error));
-    return () => {
-      active = false;
-    };
-  }, [setJobs]);
-};
-
-/**
- * 드롭 영역 밖에 파일을 놓아도 창이 그 파일로 넘어가지 않게 한다.
- * 드롭 영역은 자기 이벤트를 따로 처리한다.
- */
-const usePreventWindowDrop = () => {
-  useEffect(() => {
-    const prevent = (event: DragEvent) => event.preventDefault();
-    window.addEventListener("dragover", prevent);
-    window.addEventListener("drop", prevent);
-    return () => {
-      window.removeEventListener("dragover", prevent);
-      window.removeEventListener("drop", prevent);
-    };
-  }, []);
-};
-
-/** 저장값이 바뀐 뒤 이 시간 동안 변경이 없으면 설정 파일에 쓴다. */
-const SAVE_DELAY_MS = 500;
-
-/**
- * 인코딩 옵션을 설정 파일에서 읽고, 바뀌면 저장한다.
- * 읽기 전에는 기본값을 쓴다. 읽기 전 값은 저장하지 않는다.
- */
-const useSavedOptions = () => {
-  const [options, setOptions] = useState<UiOptions>({ ...DEFAULT_ENCODE_OPTIONS });
-  const loaded = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    window.encoderApi
-      ?.getEncodeOptions()
-      .then((saved) => {
-        if (active) setOptions(saved);
-      })
-      .catch((error: unknown) => console.warn("[options] load failed", error))
-      .finally(() => {
-        loaded.current = true;
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!loaded.current) return;
-    const timer = setTimeout(() => {
-      window.encoderApi
-        ?.setEncodeOptions(options)
-        .catch((error: unknown) => console.warn("[options] save failed", error));
-    }, SAVE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [options]);
-
-  return [options, setOptions] as const;
-};
-
-const LogLayer = ({
-  job,
-  onClose,
-  logLines
-}: {
-  job: UiJob | null;
-  onClose: () => void;
-  logLines: string[];
-}) => {
-  // 훅은 조기 return보다 먼저 호출한다(훅 규칙).
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [expandedLatest, setExpandedLatest] = useState(false);
-  useEffect(() => {
-    const box = scrollRef.current;
-    if (!box) return;
-    box.scrollTop = box.scrollHeight;
-  }, [logLines]);
-  if (!job) return null;
-  const latest = logLines[logLines.length - 1];
-  return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl w-[720px] max-h-[82vh] shadow-xl flex flex-col">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-          <div>
-            <div className="text-sm font-semibold text-slate-100">로그 · {job.displayName}</div>
-            <div className="text-xs text-slate-500 truncate max-w-[520px]">{job.inputPath}</div>
-          </div>
-          <button className="text-slate-400 hover:text-slate-200" onClick={onClose}>
-            닫기
-          </button>
-        </div>
-        <div
-          ref={scrollRef}
-          className="flex-1 overflow-auto px-4 py-3 space-y-2 text-xs text-slate-200 font-mono bg-slate-950/60 pb-8 pr-3"
-        >
-          {logLines.length === 0 && <div className="text-slate-500">로그가 없습니다.</div>}
-          {logLines.map((line, idx) => (
-            <div
-              key={`${job.id}-log-${idx}`}
-              className="whitespace-pre-wrap leading-relaxed flex gap-2"
-            >
-              <span className="text-slate-500 min-w-[36px] text-right">{idx + 1}</span>
-              <span>{line}</span>
-            </div>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="px-4 py-2 border-t border-slate-800 text-xs text-emerald-300 font-mono bg-slate-950/80 flex-shrink-0 text-left hover:bg-slate-900 transition"
-          onClick={() => setExpandedLatest((v) => !v)}
-          title="클릭하여 전체 보기"
-        >
-          <div className="truncate">{latest ?? "로그 대기 중"}</div>
-          {expandedLatest && latest && (
-            <div className="mt-1 whitespace-pre-wrap text-slate-100">{latest}</div>
-          )}
-        </button>
-      </div>
     </div>
   );
 };

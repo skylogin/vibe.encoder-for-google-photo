@@ -4,7 +4,7 @@ import type { JobQueue } from "../queue/jobQueue.js";
 import type { ConfigManager } from "../config/configManager.js";
 import { classifyInput, SKIP_REASON_LABEL } from "../../common/inputFilter.js";
 import { resolveInputs } from "../queue/inputResolver.js";
-import { sanitizePostfix } from "../queue/outputPaths.js";
+import { sanitizePostfix } from "../../common/outputPath.js";
 import {
   parseAbsolutePath,
   parseAbsolutePathArray,

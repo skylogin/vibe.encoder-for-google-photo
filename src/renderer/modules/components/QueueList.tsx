@@ -10,7 +10,6 @@ const stateColor: Record<string, string> = {
   verifying: "text-blue-300 bg-blue-400/10 border-blue-500/30",
   done: "text-emerald-200 bg-emerald-500/10 border-emerald-500/40",
   failed: "text-rose-200 bg-rose-500/10 border-rose-500/40",
-  paused: "text-slate-200 bg-slate-600/20 border-slate-500/30",
   canceled: "text-slate-400 bg-slate-700/30 border-slate-600/40"
 };
 

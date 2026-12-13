@@ -5,7 +5,6 @@ export type JobState =
   | "verifying"
   | "done"
   | "failed"
-  | "paused"
   | "canceled"
   | "canceling";
 
@@ -17,22 +16,12 @@ export interface Job {
   updatedAt: number;
   state: JobState;
   error?: string;
-  preset?: EncoderPreset;
   encodeOptions?: EncodeOptions;
   progress?: ProgressSnapshot;
   logs?: string[];
   logPath?: string;
   /** 작업은 끝났지만 확인이 필요한 점(메타 누락, 결과물이 더 큼 등). */
   warnings?: string[];
-}
-
-export interface EncoderPreset {
-  name: string;
-  crf: number;
-  preset: string;
-  tune?: string;
-  threads?: number;
-  extraX265Params?: string;
 }
 
 export type VideoEncoder = "libx265" | "hevc_videotoolbox";
