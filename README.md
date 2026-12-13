@@ -22,6 +22,13 @@ yarn install   # 또는 npm install
 yarn dev       # renderer+main+electron 동시 실행
 ```
 
+## 검사
+- `yarn typecheck` : main·renderer 타입 검사
+- `yarn lint` : ESLint(typescript-eslint, react-hooks)
+- `yarn test` : Vitest 단위 테스트
+- `yarn verify` : 위 세 개를 순서대로 실행(`yarn check`는 yarn 내장 명령이라 쓰지 않는다)
+- CI: `.github/workflows/ci.yml`. 저장소 변수 `CI_RUNNER`로 러너 라벨을 고른다. 변수가 없으면 `macos-latest`를 쓴다.
+
 ## 빌드/런 (개발)
 - `npm run build:main` : main 번들(tsc)
 - `npm run dev:renderer` : Vite dev 서버

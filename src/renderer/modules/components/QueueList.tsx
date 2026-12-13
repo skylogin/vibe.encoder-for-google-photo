@@ -1,7 +1,7 @@
 import React from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
-import { Pause, FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
+import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
 
 const stateColor: Record<string, string> = {
   queued: "text-amber-300 bg-amber-400/10 border-amber-500/30",
@@ -63,10 +63,9 @@ export const QueueList = ({
             대기 중인 파일이 없습니다. 상단 영역에 파일을 추가하세요.
           </div>
         )}
-        {jobs.map((job, idx) => (
+        {jobs.map((job) => (
           <QueueRow
             key={job.id}
-            index={idx}
             job={job}
             onOpenLog={onOpenLog}
             onCancel={onCancel}
@@ -83,7 +82,6 @@ export const QueueList = ({
 };
 
 const QueueRow = ({
-  index,
   job,
   onOpenLog,
   onCancel,
@@ -93,7 +91,6 @@ const QueueRow = ({
   onReorder,
   queuedOrder
 }: {
-  index: number;
   job: UiJob;
   onOpenLog?: (id: string) => void;
   onCancel?: (id: string) => void;

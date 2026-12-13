@@ -1,0 +1,35 @@
+name: CI
+
+# PR과 main push에서만 실행한다.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+# 같은 브랜치의 이전 실행은 취소한다.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # 저장소 변수 CI_RUNNER가 있으면 그 러너(예: self-hosted 맥미니 라벨)를 쓴다.
+    # 변수가 없으면 GitHub 호스팅 macOS 러너를 쓴다.
+    runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 20
+    env:
+      # Electron 바이너리는 검사에 필요 없다.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable || npm i -g yarn@1.22.22
+      - run: yarn install --frozen-lockfile
+      - run: yarn typecheck
+      - run: yarn lint
+      - run: yarn test
+      - run: yarn build

@@ -10,7 +10,8 @@ let mainWindow: BrowserWindow | null = null;
 let psBlockerId: number | null = null;
 
 const queue = new JobQueue();
-const configManager = new ConfigManager();
+// TODO(13번): 설정을 큐와 renderer에 연결한다. 지금은 설정 파일만 만든다.
+const _configManager = new ConfigManager();
 
 // __dirname is available in CommonJS output
 const appRoot = process.cwd();

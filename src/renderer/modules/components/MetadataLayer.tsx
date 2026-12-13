@@ -101,7 +101,6 @@ const splitMetadata = (data: Record<string, unknown> | null) => {
   const lon = data["GPSLongitude"];
   push("GPS", lat !== undefined && lon !== undefined ? `${lat}, ${lon}` : undefined);
 
-  const importantKeys = new Set(important.map((i) => i.label));
   const usedKeys = new Set<string>([
     "SourceFile",
     "FileName",
