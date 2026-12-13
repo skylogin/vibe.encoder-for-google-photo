@@ -2,8 +2,12 @@ import type { IpcMain } from "electron";
 import { IpcChannel } from "../../common/ipc.js";
 import type { JobQueue } from "../queue/jobQueue.js";
 import type { ConfigManager } from "../config/configManager.js";
+import { classifyInput, SKIP_REASON_LABEL } from "../../common/inputFilter.js";
+import { resolveInputs } from "../queue/inputResolver.js";
+import { sanitizePostfix } from "../queue/outputPaths.js";
 import {
   parseAbsolutePath,
+  parseAbsolutePathArray,
   parseAddJobRequest,
   parseString,
   parseStringArray
@@ -15,7 +19,11 @@ import {
  */
 export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: ConfigManager) => {
   ipcMain.handle(IpcChannel.add, (_event, raw: unknown) => {
-    queue.enqueue(parseAddJobRequest(raw));
+    const request = parseAddJobRequest(raw);
+    // 화면이 거르지 못한 입력도 여기서 한 번 더 막는다. 거부 이유는 화면에 실패로 보인다.
+    const reason = classifyInput(request.inputPath, sanitizePostfix(request.encodeOptions.outputPostfix));
+    if (reason) throw new Error(`큐에 넣지 않았습니다: ${SKIP_REASON_LABEL[reason]}`);
+    queue.enqueue(request);
   });
 
   ipcMain.handle(IpcChannel.pause, () => queue.pause());
@@ -51,6 +59,11 @@ export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: Conf
     queue.startJob(parseString(raw, "작업 id", 64))
   );
   ipcMain.handle(IpcChannel.list, () => queue.listJobs());
+  ipcMain.handle(IpcChannel.resolveInputs, (_event, rawPaths: unknown, rawPostfix: unknown) => {
+    const paths = parseAbsolutePathArray(rawPaths, "입력 파일");
+    const postfix = typeof rawPostfix === "string" ? sanitizePostfix(rawPostfix) : "";
+    return resolveInputs(paths, { postfix });
+  });
   ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());
   ipcMain.handle(IpcChannel.setEncodeOptions, (_event, raw: unknown) =>
     config.setEncodeOptions(raw)
