@@ -11,6 +11,8 @@ export interface FfmpegOptions {
   ffprobePath?: string;
   defaultCrf?: number;
   defaultPreset?: string;
+  /** SIGTERM 뒤 SIGKILL까지 기다리는 시간(ms). */
+  killGraceMs?: number;
 }
 
 export interface RunOptions {
@@ -23,14 +25,19 @@ export interface RunOptions {
 /** 실패 메시지에 넣을 stderr 마지막 줄 수. */
 const STDERR_TAIL_LINES = 20;
 
+/** SIGTERM 뒤 이 시간 안에 끝나지 않으면 SIGKILL을 보낸다. */
+export const KILL_GRACE_MS = 5000;
+
 export class FfmpegRunner {
   private readonly ffmpegPath: string;
   private readonly ffprobePath?: string;
   private readonly defaultCrf: number;
   private readonly defaultPreset: string;
   private readonly running = new Map<string, ChildProcess>();
+  private readonly killGraceMs: number;
 
   constructor(options?: FfmpegOptions) {
+    this.killGraceMs = options?.killGraceMs ?? KILL_GRACE_MS;
     this.ffmpegPath = options?.ffmpegPath ?? "ffmpeg";
     this.ffprobePath = options?.ffprobePath;
     this.defaultCrf = options?.defaultCrf ?? DEFAULT_ENCODE_OPTIONS.crf;
@@ -102,11 +109,23 @@ export class FfmpegRunner {
     onLog?.("[done] ffmpeg completed");
   }
 
+  /**
+   * ffmpeg에 SIGTERM을 보낸다.
+   * 정해진 시간 안에 끝나지 않으면 SIGKILL로 끝낸다.
+   */
   stop(jobId: string): boolean {
     const child = this.running.get(jobId);
     if (!child) return false;
-    child.kill("SIGTERM");
     this.running.delete(jobId);
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        console.warn("[ffmpeg] SIGTERM 뒤에도 끝나지 않아 SIGKILL을 보낸다", child.pid);
+        child.kill("SIGKILL");
+      }
+    }, this.killGraceMs);
+    timer.unref?.();
+    child.once("exit", () => clearTimeout(timer));
     return true;
   }
 

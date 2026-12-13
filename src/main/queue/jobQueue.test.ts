@@ -35,7 +35,10 @@ beforeAll(() => {
       `echo "ffmpeg $*" >> "${"$"}{CALL_LOG}"`,
       `for last; do :; done`,
       `echo encoded > "$last"`,
-      `printf 'out_time=00:00:01.000000\\nprogress=continue\\nout_time=00:00:02.000000\\nprogress=end\\n'`
+      `printf 'out_time=00:00:01.000000\\nprogress=continue\\nout_time=00:00:02.000000\\nprogress=end\\n'`,
+      // FFMPEG_SLEEP: 인코딩이 오래 걸리는 것처럼 기다린다. FFMPEG_IGNORE_TERM이면 SIGTERM을 무시한다.
+      `if [ -n "${"$"}{FFMPEG_IGNORE_TERM}" ]; then trap '' TERM; fi`,
+      `if [ -n "${"$"}{FFMPEG_SLEEP}" ]; then exec sleep "${"$"}{FFMPEG_SLEEP}"; fi`
     ].join("\n")
   );
   // -json: EXIF_JSON 값을 출력한다(없으면 빈 배열).
@@ -63,6 +66,8 @@ beforeEach(() => {
   fs.writeFileSync(callLog, "");
   delete process.env.EXIF_JSON;
   delete process.env.EXIF_SLEEP;
+  delete process.env.FFMPEG_SLEEP;
+  delete process.env.FFMPEG_IGNORE_TERM;
 });
 
 const queues: JobQueue[] = [];
@@ -72,8 +77,8 @@ afterEach(() => {
   fs.rmSync(logsDir, { recursive: true, force: true });
 });
 
-const newQueue = (power?: PowerControl) => {
-  const queue = new JobQueue({ logsDir, power });
+const newQueue = (power?: PowerControl, killGraceMs?: number) => {
+  const queue = new JobQueue({ logsDir, power, killGraceMs });
   queues.push(queue);
   return queue;
 };
@@ -253,5 +258,95 @@ describe("JobQueue 취소·확인·전원", () => {
     queue.enqueue(partial);
     await done;
     expect(fs.readdirSync(logsDir).length).toBeGreaterThan(0);
+  });
+});
+
+const waitForState = (queue: JobQueue, id: string, state: Job["state"]) =>
+  new Promise<Job>((resolve) => {
+    queue.on("status", (job) => {
+      if (job.id === id && job.state === state) resolve(job);
+    });
+  });
+
+describe("JobQueue 일시정지·동시 실행·종료", () => {
+  it("일시정지는 진행 중 작업이 끝나도 풀리지 않는다", async () => {
+    const a = path.join(workDir, "A.MOV");
+    const b = path.join(workDir, "B.MOV");
+    fs.writeFileSync(a, "a");
+    fs.writeFileSync(b, "b");
+    const queue = newQueue();
+    const first = makeJob(a, "_ffp");
+    const second = makeJob(b, "_ffp");
+    const doneA = waitForFinal(queue, first.id!);
+    queue.enqueue(first);
+    queue.pause();
+    queue.enqueue(second);
+    await doneA;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(queue.hasActiveJobs()).toBe(false);
+    expect(fs.existsSync(path.join(workDir, "B_ffp.MOV"))).toBe(false);
+
+    const doneB = waitForFinal(queue, second.id!);
+    queue.resume();
+    expect((await doneB).state).toBe("done");
+  });
+
+  it("다시 시작하면 빈 자리만큼 한 번에 시작한다", async () => {
+    process.env.FFMPEG_SLEEP = "1";
+    const queue = newQueue();
+    queue.pause();
+    queue.setMaxConcurrency(2);
+    const jobs = ["C.MOV", "D.MOV"].map((name) => {
+      const input = path.join(workDir, name);
+      fs.writeFileSync(input, name);
+      return makeJob(input, "_ffp");
+    });
+    const running = jobs.map((j) => waitForState(queue, j.id!, "running"));
+    jobs.forEach((j) => queue.enqueue(j));
+    queue.resume();
+    const started = await Promise.all(running);
+    expect(started).toHaveLength(2);
+    await queue.shutdown(3000);
+  });
+
+  it("종료하면 인코딩을 멈추고 임시 파일을 지운다", async () => {
+    process.env.FFMPEG_SLEEP = "30";
+    const input = path.join(workDir, "E.MOV");
+    fs.writeFileSync(input, "original");
+    const queue = newQueue();
+    const partial = makeJob(input, "_ffp");
+    const running = waitForState(queue, partial.id!, "running");
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    await running;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(queue.hasActiveJobs()).toBe(true);
+
+    const started = Date.now();
+    await queue.shutdown(5000);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect((await done).state).toBe("canceled");
+    expect(fs.readdirSync(workDir)).toEqual(["E.MOV"]);
+  });
+
+  it("ffmpeg가 SIGTERM을 무시하면 SIGKILL로 끝낸다", async () => {
+    process.env.FFMPEG_SLEEP = "30";
+    process.env.FFMPEG_IGNORE_TERM = "1";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const input = path.join(workDir, "F.MOV");
+    fs.writeFileSync(input, "original");
+    const queue = newQueue(undefined, 300);
+    const partial = makeJob(input, "_ffp");
+    const running = waitForState(queue, partial.id!, "running");
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    await running;
+    await new Promise((r) => setTimeout(r, 200));
+
+    const started = Date.now();
+    queue.cancel(partial.id!);
+    expect((await done).state).toBe("canceled");
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(fs.readdirSync(workDir)).toEqual(["F.MOV"]);
   });
 });

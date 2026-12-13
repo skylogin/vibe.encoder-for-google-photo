@@ -26,7 +26,17 @@ export interface JobQueueOptions {
   logsDir: string;
   tools?: Partial<ToolPaths>;
   power?: PowerControl;
+  /** ffmpeg가 SIGTERM 뒤 끝나기를 기다리는 시간(ms). 테스트에서 줄인다. */
+  killGraceMs?: number;
 }
+
+/** 진행 중으로 보는 상태. 이 상태의 작업은 ffmpeg나 exiftool이 돌고 있을 수 있다. */
+const ACTIVE_STATES: ReadonlySet<JobState> = new Set([
+  "running",
+  "postprocess",
+  "verifying",
+  "canceling"
+]);
 
 /**
  * 작업 순서와 상태를 관리한다.
@@ -36,7 +46,10 @@ export class JobQueue extends EventEmitter {
   private readonly jobs: Job[] = [];
   private maxConcurrency = 1;
   private running = 0;
-  private paused = false;
+  /** 사용자가 멈춘 상태. resume이나 startJob만 푼다. */
+  private userPaused = false;
+  /** 앱 종료 중이면 새 작업을 시작하지 않는다. */
+  private shuttingDown = false;
   private readonly ffmpeg: FfmpegRunner;
   private readonly exif: ExifService;
   private readonly power?: PowerControl;
@@ -51,7 +64,11 @@ export class JobQueue extends EventEmitter {
   constructor(options: JobQueueOptions) {
     super();
     const tools = { ...DEFAULT_TOOL_PATHS, ...options.tools };
-    this.ffmpeg = new FfmpegRunner({ ffmpegPath: tools.ffmpeg, ffprobePath: tools.ffprobe });
+    this.ffmpeg = new FfmpegRunner({
+      ffmpegPath: tools.ffmpeg,
+      ffprobePath: tools.ffprobe,
+      killGraceMs: options.killGraceMs
+    });
     this.exif = new ExifService(tools.exiftool);
     this.power = options.power;
     this.logger = new JobLogger(options.logsDir);
@@ -119,16 +136,50 @@ export class JobQueue extends EventEmitter {
   }
 
   pause() {
-    this.paused = true;
+    this.userPaused = true;
   }
 
   resume() {
-    this.paused = false;
+    this.userPaused = false;
     this.tick();
   }
 
+  /** ffmpeg나 exiftool이 돌고 있을 수 있는 작업이 있는지 본다. */
+  hasActiveJobs(): boolean {
+    return this.jobs.some((j) => ACTIVE_STATES.has(j.state));
+  }
+
+  /**
+   * 앱을 끄기 전에 부른다.
+   * 1. 새 작업을 시작하지 않는다.
+   * 2. 진행 중인 ffmpeg·exiftool을 멈춘다.
+   * 3. 모든 작업이 끝나거나 timeoutMs가 지나면 남은 임시 파일을 지운다.
+   * 원본과 완성된 결과물은 건드리지 않는다.
+   */
+  async shutdown(timeoutMs = 8000): Promise<void> {
+    this.shuttingDown = true;
+    this.jobs
+      .filter((j) => ACTIVE_STATES.has(j.state) && j.state !== "canceling")
+      .forEach((j) => this.cancel(j.id));
+
+    const deadline = Date.now() + timeoutMs;
+    while (this.running > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (this.running > 0) {
+      console.warn("[queue] 종료 시간 안에 끝나지 않은 작업이 있다", this.running);
+    }
+    // 아직 남은 임시 파일을 지운다. 이 큐가 만든 .encoding 파일만 지운다.
+    [...this.tempOutputs.keys()].forEach((id) => {
+      const job = this.jobs.find((j) => j.id === id);
+      if (job) this.removeTempOutput(job);
+    });
+    this.logger.closeAll();
+    this.dispose();
+  }
+
   startJob(jobId: string) {
-    this.paused = false;
+    this.userPaused = false;
     // move target queued job to front
     const idx = this.jobs.findIndex((j) => j.id === jobId);
     if (idx === -1) return;
@@ -167,7 +218,7 @@ export class JobQueue extends EventEmitter {
         job,
         `[cancel] stop requested (ffmpeg ${stopped ? "sent" : "not running"}${aborter ? ", exiftool sent" : ""})`
       );
-      this.paused = true; // prevent next jobs until stop confirmed
+      // 멈춤이 확인될 때까지 다음 작업은 시작하지 않는다. tick이 canceling을 보고 기다린다.
     }
   }
 
@@ -178,12 +229,22 @@ export class JobQueue extends EventEmitter {
     return super.on(eventName, listener);
   }
 
-  private async tick() {
-    if (this.paused) return;
-    if (this.running >= this.maxConcurrency) return;
+  /** 빈 자리만큼 대기 작업을 시작한다. */
+  private tick() {
+    while (this.startNext()) {
+      // startNext가 false를 돌려줄 때까지 채운다.
+    }
+  }
+
+  /** 대기 작업 하나를 시작한다. 시작하지 못하면 false. */
+  private startNext(): boolean {
+    if (this.userPaused || this.shuttingDown) return false;
+    // 취소를 기다리는 작업이 있으면 멈춤이 확인될 때까지 새 작업을 시작하지 않는다.
+    if (this.canceling.size > 0) return false;
+    if (this.running >= this.maxConcurrency) return false;
 
     const next = this.jobs.find((j) => j.state === "queued");
-    if (!next) return;
+    if (!next) return false;
 
     this.running += 1;
     this.power?.acquire(next.encodeOptions?.runCaffeinate ?? false);
@@ -194,7 +255,6 @@ export class JobQueue extends EventEmitter {
           this.emit("log", next, "[cancel] job canceled during run");
           this.removeTempOutput(next);
           this.transition(next, "canceled");
-          this.paused = false;
           return;
         }
         console.error("[queue] job failed", { id: next.id, error });
@@ -206,13 +266,10 @@ export class JobQueue extends EventEmitter {
         this.aborters.delete(next.id);
         this.canceling.delete(next.id);
         this.running -= 1;
-        if (this.running === 0) {
-          this.power?.release();
-          // 자동으로 pause를 풀어 다음 큐 진행
-          this.paused = false;
-        }
+        if (this.running === 0) this.power?.release();
         this.tick();
       });
+    return true;
   }
 
   private transition(job: Job, state: JobState, error?: string) {
@@ -275,7 +332,6 @@ export class JobQueue extends EventEmitter {
       this.emit("log", job, "[cancel] ffmpeg stopped; marking canceled");
       this.removeTempOutput(job);
       this.transition(job, "canceled");
-      this.paused = false;
       return;
     }
 
@@ -366,14 +422,7 @@ export class JobQueue extends EventEmitter {
   /** 다른 진행 중 작업이 쓰려는 최종 경로. */
   private reservedOutputs(exceptId: string): string[] {
     return this.jobs
-      .filter(
-        (j) =>
-          j.id !== exceptId &&
-          (j.state === "running" ||
-            j.state === "postprocess" ||
-            j.state === "verifying" ||
-            j.state === "canceling")
-      )
+      .filter((j) => j.id !== exceptId && ACTIVE_STATES.has(j.state))
       .map((j) => j.outputPath)
       .filter(Boolean);
   }
