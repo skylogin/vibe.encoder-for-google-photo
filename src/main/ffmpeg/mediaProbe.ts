@@ -10,10 +10,63 @@ export interface ColorInfo {
   space?: string;
 }
 
+/** 출력에 담을 스트림. 값은 ffprobe의 스트림 index다. */
+export interface StreamSelection {
+  video: number;
+  audio: number[];
+  /** 담지 않는 스트림과 그 이유. 로그에 남긴다. */
+  skipped: string[];
+}
+
 export interface MediaInfo {
   durationMs?: number;
   color: ColorInfo;
+  /** 스트림 정보를 읽지 못하면 없다. 그때는 예전처럼 전체를 담는다. */
+  streams?: StreamSelection;
 }
+
+/** ffprobe가 코덱을 모를 때 돌려주는 이름. 이런 오디오는 복사하면 실패할 수 있다. */
+const UNKNOWN_CODECS = new Set(["", "none", "unknown"]);
+
+type ProbeStream = Record<string, unknown>;
+
+const isAttachedPic = (s: ProbeStream) => {
+  const disposition = s.disposition as Record<string, unknown> | undefined;
+  return disposition?.attached_pic === 1;
+};
+
+/**
+ * 출력에 담을 스트림을 고른다.
+ * - 영상: 첫 번째 영상 스트림 하나(표지 그림 제외). 이 스트림만 인코딩한다.
+ * - 오디오: ffmpeg가 아는 코덱만 복사한다. 아이폰 16의 공간 음향(APAC)처럼
+ *   ffmpeg가 모르는 트랙은 복사하다 실패할 수 있어서 뺀다.
+ * - 그 밖의 스트림(데이터, 자막, 추가 영상)은 담지 않는다.
+ */
+export const selectStreams = (streams: ProbeStream[] | undefined): StreamSelection | undefined => {
+  if (!streams || streams.length === 0) return undefined;
+  const indexOf = (s: ProbeStream) => (typeof s.index === "number" ? s.index : undefined);
+  const video = streams.find((s) => s.codec_type === "video" && !isAttachedPic(s));
+  const videoIndex = video ? indexOf(video) : undefined;
+  if (videoIndex === undefined) return undefined;
+
+  const audio: number[] = [];
+  const skipped: string[] = [];
+  streams.forEach((s) => {
+    const index = indexOf(s);
+    if (index === undefined || index === videoIndex) return;
+    const codec = typeof s.codec_name === "string" ? s.codec_name : "";
+    const tag = typeof s.codec_tag_string === "string" ? s.codec_tag_string : "";
+    const label = `#${index} ${String(s.codec_type ?? "?")} ${codec || tag || "?"}`;
+    if (s.codec_type === "audio") {
+      if (UNKNOWN_CODECS.has(codec.toLowerCase())) skipped.push(`${label} (ffmpeg가 모르는 오디오 코덱)`);
+      else audio.push(index);
+      return;
+    }
+    if (s.codec_type === "data") return; // 예전에도 담지 않았다. 로그도 남기지 않는다.
+    skipped.push(`${label} (영상 1개와 오디오만 담음)`);
+  });
+  return { video: videoIndex, audio, skipped };
+};
 
 /**
  * ffmpeg 경로에서 같은 폴더의 ffprobe 경로를 만든다.
@@ -51,8 +104,12 @@ export const parseProbeOutput = (raw: string): MediaInfo => {
     return { color: {} };
   }
   const durSec = Number(parsed.format?.duration);
-  const video = parsed.streams?.find((s) => s.codec_type === "video") ?? parsed.streams?.[0];
-  return {
+  const streams = selectStreams(parsed.streams);
+  const video =
+    parsed.streams?.find((s) => s.index === streams?.video) ??
+    parsed.streams?.find((s) => s.codec_type === "video") ??
+    parsed.streams?.[0];
+  const info: MediaInfo = {
     durationMs: Number.isFinite(durSec) && durSec > 0 ? Math.round(durSec * 1000) : undefined,
     color: {
       primaries: cleanColor(video?.color_primaries),
@@ -60,15 +117,15 @@ export const parseProbeOutput = (raw: string): MediaInfo => {
       space: cleanColor(video?.color_space)
     }
   };
+  if (streams) info.streams = streams;
+  return info;
 };
 
 const PROBE_ARGS = [
   "-v",
   "error",
-  "-select_streams",
-  "v:0",
   "-show_entries",
-  "format=duration:stream=codec_type,color_primaries,color_transfer,color_space",
+  "format=duration:stream=index,codec_type,codec_name,codec_tag_string,color_primaries,color_transfer,color_space:stream_disposition=attached_pic",
   "-of",
   "json"
 ];

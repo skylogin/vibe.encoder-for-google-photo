@@ -1,5 +1,5 @@
 import type { Job, VideoEncoder } from "../../common/types.js";
-import type { ColorInfo } from "./mediaProbe.js";
+import type { ColorInfo, StreamSelection } from "./mediaProbe.js";
 import { DEFAULT_VT_QUALITY } from "../../common/defaults.js";
 
 export interface FfmpegArgDefaults {
@@ -39,7 +39,15 @@ export interface FfmpegArgExtras {
   outputPath?: string;
   /** ffprobe로 읽은 원본 색 정보. */
   color?: ColorInfo;
+  /** 담을 스트림. 없으면 데이터 스트림만 빼고 전부 담는다. */
+  streams?: StreamSelection;
 }
+
+/** -map 인자를 만든다. */
+export const buildMapArgs = (streams: StreamSelection | undefined): string[] =>
+  streams
+    ? ["-map", `0:${streams.video}`, ...streams.audio.flatMap((i) => ["-map", `0:${i}`])]
+    : ["-map", "0", "-map", "-0:d"];
 
 /**
  * 원본 색 정보를 그대로 출력에 기록하는 인자를 만든다.
@@ -80,10 +88,7 @@ export const buildFfmpegArgs = (
     "pipe:1",
     "-i",
     job.inputPath,
-    "-map",
-    "0",
-    "-map",
-    "-0:d",
+    ...buildMapArgs(extras.streams),
     ...buildVideoCodecArgs(encoder, { preset, crf, vtQuality: opts?.vtQuality }),
     ...buildColorArgs(extras.color),
     "-tag:v",
