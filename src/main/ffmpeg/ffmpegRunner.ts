@@ -3,10 +3,12 @@ import { once } from "node:events";
 import type { Job, ProgressSnapshot } from "../../common/types.js";
 import { LineSplitter, ProgressParser, RingBuffer } from "./progressParser.js";
 import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { probeMedia, type ColorInfo, type MediaInfo } from "./mediaProbe.js";
 
 export interface FfmpegOptions {
   ffmpegPath?: string;
+  ffprobePath?: string;
   defaultCrf?: number;
   defaultPreset?: string;
 }
@@ -23,14 +25,16 @@ const STDERR_TAIL_LINES = 20;
 
 export class FfmpegRunner {
   private readonly ffmpegPath: string;
+  private readonly ffprobePath?: string;
   private readonly defaultCrf: number;
   private readonly defaultPreset: string;
   private readonly running = new Map<string, ChildProcess>();
 
   constructor(options?: FfmpegOptions) {
     this.ffmpegPath = options?.ffmpegPath ?? "ffmpeg";
-    this.defaultCrf = options?.defaultCrf ?? 24;
-    this.defaultPreset = options?.defaultPreset ?? "veryslow";
+    this.ffprobePath = options?.ffprobePath;
+    this.defaultCrf = options?.defaultCrf ?? DEFAULT_ENCODE_OPTIONS.crf;
+    this.defaultPreset = options?.defaultPreset ?? DEFAULT_ENCODE_OPTIONS.preset;
   }
 
   async run(
@@ -112,6 +116,6 @@ export class FfmpegRunner {
 
   /** ffprobe로 길이와 색 정보를 비동기로 읽는다. */
   probe(inputPath: string, onWarn?: (message: string) => void): Promise<MediaInfo> {
-    return probeMedia(this.ffmpegPath, inputPath, onWarn);
+    return probeMedia(this.ffmpegPath, inputPath, onWarn, this.ffprobePath);
   }
 }

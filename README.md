@@ -10,7 +10,12 @@ Electron 기반 HEVC/HDR10 인코더로, 아이폰 14/16 Pro 영상의 HDR 메�
 - 파일 안전: 출력은 `<이름>.encoding.<확장자>` 임시 파일에 쓴 뒤 이름을 바꾼다. 원본이나 같은 이름의 기존 파일은 덮어쓰거나 지우지 않고 ` (1)` 같은 번호를 붙인다
 - 큐/스케줄러: 자동 실행, canceling→canceled 처리, 완료/실패/취소 후 다음 대기 자동 시작, 드래그 재정렬, per-job 로그/상세/비교 팝업
 - 진행률/ETA: `-progress` 블록 단위로 읽는다(조각 경계 처리). ffprobe duration + ffmpeg speed 기반, 완료/취소 시 ETA 숨김
-- 로그: 실시간 IPC + `logs/all.log`, `logs/<job>.log`(비동기 스트림), 팝업은 열 때 파일을 한 번 읽고 이후 실시간 줄을 덧붙인다
+- 로그: 실시간 IPC + `<userData>/logs/all.log`, `<userData>/logs/<job>.log`(비동기 스트림), 팝업은 열 때 파일을 한 번 읽고 이후 실시간 줄을 덧붙인다
+- 설정: `<userData>/config.json`. 옵션 팝업에서 바꾼 값을 저장하고 다음 실행 때 불러온다. ffmpeg·ffprobe·exiftool 경로도 여기서 바꾼다(예시: `.encoder-for-google-photo/config.example.json`). `ENCODER_CONFIG_DIR`로 설정 폴더를 바꿀 수 있다
+  - `<userData>` 위치: macOS `~/Library/Application Support/<앱 이름>`, Windows `%APPDATA%\<앱 이름>`
+- 잠자기 방지: 인코딩하는 동안만 켠다. caffeinate는 macOS에서만 쓴다. Windows에서는 nice를 쓰지 않는다
+- 메타 확인: 메타 복사 뒤 촬영일·기기·GPS가 결과물에 있는지 본다. 빠지면 로그에 경고를 남기고 결과물은 유지한다
+- 취소: 메타 복사(exiftool) 중에 취소해도 exiftool을 멈추고 `canceled`로 끝낸다
 - UI: React + Tailwind, 드래그앤드롭/첨부, 옵션 레이어, 메타데이터 상세/비교
 
 ## 문서

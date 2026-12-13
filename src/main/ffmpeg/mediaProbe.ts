@@ -80,9 +80,13 @@ const PROBE_ARGS = [
 export const probeMedia = async (
   ffmpegPath: string,
   inputPath: string,
-  onWarn?: (message: string) => void
+  onWarn?: (message: string) => void,
+  ffprobePath?: string
 ): Promise<MediaInfo> => {
-  const candidates = [...new Set([ffprobePathFor(ffmpegPath), "ffprobe"])];
+  // 설정에 ffprobe 경로가 있으면 그것을 먼저 쓴다.
+  const candidates = [
+    ...new Set([...(ffprobePath ? [ffprobePath] : []), ffprobePathFor(ffmpegPath), "ffprobe"])
+  ];
   for (const cmd of candidates) {
     try {
       const { stdout } = await execFileAsync(cmd, [...PROBE_ARGS, inputPath], {

@@ -134,7 +134,7 @@ describe("색 정보", () => {
 
 describe("buildSpawnCommand", () => {
   it("nice 값이 있으면 nice로 감싼다", () => {
-    expect(buildSpawnCommand("ffmpeg", ["-i", "a"], 15)).toEqual({
+    expect(buildSpawnCommand("ffmpeg", ["-i", "a"], 15, "darwin")).toEqual({
       command: "nice",
       commandArgs: ["-n", "15", "ffmpeg", "-i", "a"]
     });
@@ -143,6 +143,13 @@ describe("buildSpawnCommand", () => {
   it("nice 값이 없으면 ffmpeg를 바로 실행한다", () => {
     expect(buildSpawnCommand("ffmpeg", ["-i", "a"], undefined)).toEqual({
       command: "ffmpeg",
+      commandArgs: ["-i", "a"]
+    });
+  });
+
+  it("Windows에서는 nice를 쓰지 않는다", () => {
+    expect(buildSpawnCommand("ffmpeg.exe", ["-i", "a"], 15, "win32")).toEqual({
+      command: "ffmpeg.exe",
       commandArgs: ["-i", "a"]
     });
   });

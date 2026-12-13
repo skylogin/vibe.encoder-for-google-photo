@@ -1,11 +1,7 @@
 import { useEffect, useMemo } from "react";
+import { IMPORTANT_METADATA_KEYS, type MetadataDiffRow } from "../../../common/metadataDiff.js";
 
-interface DiffRow {
-  key: string;
-  source?: unknown;
-  encoded?: unknown;
-  status: "match" | "diff" | "missing";
-}
+type DiffRow = MetadataDiffRow;
 
 export const MetadataDiffLayer = ({
   title,
@@ -85,37 +81,10 @@ export const MetadataDiffLayer = ({
   );
 };
 
-const IMPORTANT_KEYS = new Set([
-  "SourceFile",
-  "FileName",
-  "FileSize",
-  "CreateDate",
-  "FileCreateDate",
-  "ModifyDate",
-  "FileModifyDate",
-  "FileType",
-  "MIMEType",
-  "FileTypeExtension",
-  "FileExtension",
-  "Duration",
-  "MediaDuration",
-  "ImageWidth",
-  "ImageHeight",
-  "SourceImageWidth",
-  "SourceImageHeight",
-  "VideoCodec",
-  "CompressorName",
-  "Compression",
-  "CodecID",
-  "Make",
-  "Model",
-  "GPSLatitude",
-  "GPSLongitude"
-]);
 
 const splitDiff = (rows: DiffRow[]) => {
-  const important = rows.filter((r) => IMPORTANT_KEYS.has(r.key));
-  const others = rows.filter((r) => !IMPORTANT_KEYS.has(r.key));
+  const important = rows.filter((r) => IMPORTANT_METADATA_KEYS.has(r.key));
+  const others = rows.filter((r) => !IMPORTANT_METADATA_KEYS.has(r.key));
   return { important, others };
 };
 

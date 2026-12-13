@@ -1,13 +1,13 @@
 import type { Job, VideoEncoder } from "../../common/types.js";
 import type { ColorInfo } from "./mediaProbe.js";
+import { DEFAULT_VT_QUALITY } from "../../common/defaults.js";
 
 export interface FfmpegArgDefaults {
   crf: number;
   preset: string;
 }
 
-/** VideoToolbox 품질 기본값(1~100, 높을수록 고화질). */
-export const DEFAULT_VT_QUALITY = 65;
+export { DEFAULT_VT_QUALITY };
 
 /**
  * 영상 코덱 인자를 만든다.
@@ -111,12 +111,14 @@ export const buildFfmpegArgs = (
 
 /**
  * nice 값이 있으면 nice로 ffmpeg를 감싼다.
+ * Windows에는 nice가 없으므로 ffmpeg를 바로 실행한다.
  */
 export const buildSpawnCommand = (
   ffmpegPath: string,
   args: string[],
-  nice: number | undefined
+  nice: number | undefined,
+  platform: NodeJS.Platform = process.platform
 ): { command: string; commandArgs: string[] } =>
-  nice !== undefined
+  nice !== undefined && platform !== "win32"
     ? { command: "nice", commandArgs: ["-n", String(nice), ffmpegPath, ...args] }
     : { command: ffmpegPath, commandArgs: args };

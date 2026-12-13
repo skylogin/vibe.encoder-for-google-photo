@@ -5,13 +5,18 @@
     "ffprobe": "ffprobe",
     "exiftool": "exiftool"
   },
-  "presets": [
-    {
-      "name": "Default Veryslow",
-      "crf": 24,
-      "preset": "veryslow",
-      "extraX265Params": ""
-    }
-  ],
-  "outputTemplate": "{orig}_crf{crf}.{ext}"
+  "encodeOptions": {
+    "crf": 24,
+    "preset": "veryslow",
+    "threads": 2,
+    "nice": 15,
+    "x265Params": "bframes=8:ref=6:rc-lookahead=60:aq-mode=3:aq-strength=1.2:psy-rd=2.0:psy-rdoq=1.0:rd=4.0",
+    "tagHvc1": true,
+    "copyMetadata": true,
+    "copyTimestamps": true,
+    "outputPostfix": "_ffp",
+    "runCaffeinate": true,
+    "encoder": "libx265",
+    "vtQuality": 65
+  }
 }

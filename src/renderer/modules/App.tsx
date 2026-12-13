@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProgressSnapshot, Job } from "../../common/types.js";
 import type { UiJob, UiOptions } from "./types.js";
 import { buildOutputPath } from "../../common/outputPath.js";
+import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
+import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
@@ -13,20 +14,7 @@ import { MetadataDiffLayer } from "./components/MetadataDiffLayer.js";
 export const App = () => {
   const [jobs, setJobs] = useState<UiJob[]>([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const defaultOptions: UiOptions = {
-    crf: 24,
-    preset: "veryslow",
-    threads: 2,
-    nice: 15,
-    x265Params:
-      "bframes=8:ref=6:rc-lookahead=60:aq-mode=3:aq-strength=1.2:psy-rd=2.0:psy-rdoq=1.0:rd=4.0",
-    tagHvc1: true,
-    copyMetadata: true,
-    copyTimestamps: true,
-    outputPostfix: "_ffp",
-    runCaffeinate: true
-  };
-  const [options, setOptions] = useState<UiOptions>(defaultOptions);
+  const [options, setOptions] = useSavedOptions();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [logViewerJobId, setLogViewerJobId] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -36,9 +24,7 @@ export const App = () => {
   const [metaTarget, setMetaTarget] = useState<string | null>(null);
   const [metaData, setMetaData] = useState<Record<string, unknown> | null>(null);
   const [diffJobId, setDiffJobId] = useState<string | null>(null);
-  const [diffRows, setDiffRows] = useState<
-    { key: string; source?: unknown; encoded?: unknown; status: "match" | "diff" | "missing" }[]
-  >([]);
+  const [diffRows, setDiffRows] = useState<MetadataDiffRow[]>([]);
 
   // ESC로 레이어 닫기
   useEffect(() => {
@@ -66,9 +52,10 @@ export const App = () => {
     const newJobs: UiJob[] = Array.from(files).map((file) => {
       const now = Date.now();
       const srcPath = (file as File & { path?: string }).path ?? file.name;
+      // 화면 표시용 예상 경로다. 실제 경로는 main이 정해 상태 이벤트로 알려 준다.
       const outputPath = buildOutputPath(srcPath, options.outputPostfix);
       return {
-        id: `${now}-${file.name}`,
+        id: crypto.randomUUID(),
         inputPath: srcPath,
         outputPath,
         displayName: file.name,
@@ -80,8 +67,18 @@ export const App = () => {
       };
     });
 
-    newJobs.forEach((job) => window.encoderApi?.addJob(job));
     setJobs((prev) => [...prev, ...newJobs]);
+    newJobs.forEach((job) => {
+      window.encoderApi
+        ?.addJob({ id: job.id, inputPath: job.inputPath, encodeOptions: job.encodeOptions ?? options })
+        .catch((error: unknown) => {
+          // main이 요청을 거부하면 화면에 실패로 표시한다.
+          const message = error instanceof Error ? error.message : String(error);
+          setJobs((prev) =>
+            prev.map((j) => (j.id === job.id ? { ...j, state: "failed", error: message } : j))
+          );
+        });
+    });
   };
 
   const onAttachClick = () => {
@@ -163,7 +160,7 @@ export const App = () => {
           options={options}
           onClose={() => setOptionsOpen(false)}
           onChange={setOptions}
-          onReset={() => setOptions(defaultOptions)}
+          onReset={() => setOptions({ ...DEFAULT_ENCODE_OPTIONS })}
         />
       )}
 
@@ -226,52 +223,64 @@ const useIpcStatus = (
   onLogLine: (id: string, message: string) => void
 ) => {
   useEffect(() => {
-    const statusHandler = (_event: unknown, updated: Job) => {
-      setJobs((prev) =>
-        prev.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
-      );
-    };
-    const progressHandler = (
-      _event: unknown,
-      updated: { id: string; progress: ProgressSnapshot }
-    ) => {
-      setJobs((prev) =>
-        prev.map((job) => (job.id === updated.id ? { ...job, progress: updated.progress } : job))
-      );
-    };
-    const logHandler = (_event: unknown, payload: { id: string; message: string }) => {
-      onLogLine(payload.id, payload.message);
-    };
-
-    window.encoderApi?.onStatus(statusHandler as unknown as (event: unknown, payload: unknown) => void);
-    window.encoderApi?.onProgress(
-      progressHandler as unknown as (event: unknown, payload: unknown) => void
-    );
-    window.encoderApi?.onLog(logHandler as unknown as (event: unknown, payload: unknown) => void);
+    const api = window.encoderApi;
+    if (!api) return;
+    const unsubscribers = [
+      api.onStatus((updated) => {
+        setJobs((prev) =>
+          prev.map((job) => (job.id === updated.id ? { ...job, ...updated } : job))
+        );
+      }),
+      api.onProgress((updated) => {
+        setJobs((prev) =>
+          prev.map((job) => (job.id === updated.id ? { ...job, progress: updated.progress } : job))
+        );
+      }),
+      api.onLog((payload) => onLogLine(payload.id, payload.message))
+    ];
+    // 다시 실행되거나 화면이 내려가면 구독을 끊는다. 개발 모드에서 이벤트가 두 번 오지 않는다.
+    return () => unsubscribers.forEach((off) => off());
   }, [setJobs, onLogLine]);
 };
 
-const buildDiff = (
-  source: Record<string, unknown>,
-  encoded: Record<string, unknown>
-): { key: string; source?: unknown; encoded?: unknown; status: "match" | "diff" | "missing" }[] => {
-  const keys = new Set([...Object.keys(source ?? {}), ...Object.keys(encoded ?? {})]);
-  const rows: {
-    key: string;
-    source?: unknown;
-    encoded?: unknown;
-    status: "match" | "diff" | "missing";
-  }[] = [];
-  keys.forEach((key) => {
-    const s = source?.[key];
-    const e = encoded?.[key];
-    let status: "match" | "diff" | "missing" = "match";
-    if (s === undefined && e !== undefined) status = "missing";
-    else if (s !== undefined && e === undefined) status = "missing";
-    else if (JSON.stringify(s) !== JSON.stringify(e)) status = "diff";
-    rows.push({ key, source: s, encoded: e, status });
-  });
-  return rows.sort((a, b) => a.key.localeCompare(b.key));
+/** 저장값이 바뀐 뒤 이 시간 동안 변경이 없으면 설정 파일에 쓴다. */
+const SAVE_DELAY_MS = 500;
+
+/**
+ * 인코딩 옵션을 설정 파일에서 읽고, 바뀌면 저장한다.
+ * 읽기 전에는 기본값을 쓴다. 읽기 전 값은 저장하지 않는다.
+ */
+const useSavedOptions = () => {
+  const [options, setOptions] = useState<UiOptions>({ ...DEFAULT_ENCODE_OPTIONS });
+  const loaded = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    window.encoderApi
+      ?.getEncodeOptions()
+      .then((saved) => {
+        if (active) setOptions(saved);
+      })
+      .catch((error: unknown) => console.warn("[options] load failed", error))
+      .finally(() => {
+        loaded.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loaded.current) return;
+    const timer = setTimeout(() => {
+      window.encoderApi
+        ?.setEncodeOptions(options)
+        .catch((error: unknown) => console.warn("[options] save failed", error));
+    }, SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [options]);
+
+  return [options, setOptions] as const;
 };
 
 const LogLayer = ({
