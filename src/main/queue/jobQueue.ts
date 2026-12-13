@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Job, JobState, ProgressSnapshot, ToolPaths } from "../../common/types.js";
+import type { JobStatusEvent } from "../../common/ipc.js";
 import { DEFAULT_ENCODE_OPTIONS, DEFAULT_TOOL_PATHS } from "../../common/defaults.js";
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
@@ -386,6 +387,11 @@ export class JobQueue extends EventEmitter {
       if (signal.aborted) throw error;
       log(`[verify] 메타 확인 실패(결과물은 유지): ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /** 화면에 보낼 작업 목록. 로그 줄은 빼고 큐 순서대로 돌려준다. */
+  listJobs(): JobStatusEvent[] {
+    return this.jobs.map(({ logs: _logs, ...rest }) => ({ ...rest }));
   }
 
   deleteJob(jobId: string) {

@@ -53,6 +53,17 @@ const createWindow = async () => {
     }
   });
 
+  // 드롭 영역 밖에 파일을 놓거나 링크를 누르면 Electron은 창을 그 주소로 옮긴다.
+  // 그러면 앱 화면이 사라진다. 이 앱은 다른 주소로 갈 일이 없으므로 모두 막는다.
+  // 같은 화면을 다시 여는 것(새로고침)은 허용한다.
+  const contents = mainWindow.webContents;
+  contents.on("will-navigate", (event, url) => {
+    if (url === contents.getURL()) return;
+    console.warn("[window] navigation blocked", url);
+    event.preventDefault();
+  });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   try {
     if (devServerUrl) {
