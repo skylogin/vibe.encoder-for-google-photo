@@ -1,10 +1,38 @@
-import type { Job } from "../../common/types.js";
+import type { Job, VideoEncoder } from "../../common/types.js";
 import type { ColorInfo } from "./mediaProbe.js";
 
 export interface FfmpegArgDefaults {
   crf: number;
   preset: string;
 }
+
+/** VideoToolbox 품질 기본값(1~100, 높을수록 고화질). */
+export const DEFAULT_VT_QUALITY = 65;
+
+/**
+ * 영상 코덱 인자를 만든다.
+ * - libx265: 소프트웨어 인코더. crf·preset을 쓴다. 기본값이다.
+ * - hevc_videotoolbox: macOS 하드웨어 인코더. 훨씬 빠르지만 같은 크기에서 화질이 낮다.
+ *   -q:v 품질 모드는 Apple Silicon에서만 동작한다.
+ */
+export const buildVideoCodecArgs = (
+  encoder: VideoEncoder,
+  o: { preset: string; crf: number; vtQuality?: number }
+): string[] => {
+  if (encoder === "hevc_videotoolbox") {
+    return [
+      "-c:v",
+      "hevc_videotoolbox",
+      "-q:v",
+      String(o.vtQuality ?? DEFAULT_VT_QUALITY),
+      "-profile:v",
+      "main10",
+      "-pix_fmt",
+      "p010le"
+    ];
+  }
+  return ["-c:v", "libx265", "-preset", o.preset, "-crf", String(o.crf), "-pix_fmt", "yuv420p10le"];
+};
 
 export interface FfmpegArgExtras {
   /** 실제로 쓸 파일 경로(임시 파일). 없으면 job.outputPath를 쓴다. */
@@ -35,14 +63,18 @@ export const buildFfmpegArgs = (
   defaults: FfmpegArgDefaults,
   extras: FfmpegArgExtras = {}
 ): string[] => {
-  const preset = job.encodeOptions?.preset ?? job.preset?.preset ?? defaults.preset;
-  const crf = job.encodeOptions?.crf ?? job.preset?.crf ?? defaults.crf;
-  const threads = job.encodeOptions?.threads ?? job.preset?.threads;
-  const x265Params = job.encodeOptions?.x265Params ?? job.preset?.extraX265Params;
-  const tagHvc1 = job.encodeOptions?.tagHvc1 ?? true;
+  const opts = job.encodeOptions;
+  const preset = opts?.preset ?? job.preset?.preset ?? defaults.preset;
+  const crf = opts?.crf ?? job.preset?.crf ?? defaults.crf;
+  const threads = opts?.threads ?? job.preset?.threads;
+  const x265Params = opts?.x265Params ?? job.preset?.extraX265Params;
+  const tagHvc1 = opts?.tagHvc1 ?? true;
+  const encoder = opts?.encoder ?? "libx265";
 
   const args = [
     "-hide_banner",
+    // 진행 정보는 -progress로만 받는다. stderr 통계 줄을 끄면 같은 이벤트가 두 번 오지 않는다.
+    "-nostats",
     "-y",
     "-progress",
     "pipe:1",
@@ -52,14 +84,7 @@ export const buildFfmpegArgs = (
     "0",
     "-map",
     "-0:d",
-    "-c:v",
-    "libx265",
-    "-preset",
-    preset,
-    "-crf",
-    String(crf),
-    "-pix_fmt",
-    "yuv420p10le",
+    ...buildVideoCodecArgs(encoder, { preset, crf, vtQuality: opts?.vtQuality }),
     ...buildColorArgs(extras.color),
     "-tag:v",
     tagHvc1 ? "hvc1" : "hevc",
@@ -71,11 +96,12 @@ export const buildFfmpegArgs = (
     "use_metadata_tags"
   ];
 
+  // 0은 "자동"이다. ffmpeg가 스레드 수를 고른다.
   if (threads) {
     args.push("-threads", String(threads));
   }
 
-  if (x265Params) {
+  if (encoder === "libx265" && x265Params) {
     args.push("-x265-params", x265Params);
   }
 

@@ -18,6 +18,9 @@ export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue) => {
   ipcMain.handle("queue:getMetadata", async (_event, filePath: string) =>
     queue.readMetadata(filePath)
   );
+  ipcMain.handle("queue:compareMetadata", async (_event, sourcePath: string, encodedPath: string) =>
+    queue.compareMetadata(sourcePath, encodedPath)
+  );
   ipcMain.handle("queue:reorder", (_event, ids: string[]) => queue.reorderQueued(ids));
   ipcMain.handle("queue:startJob", (_event, jobId: string) => queue.startJob(jobId));
 };

@@ -71,7 +71,9 @@ app.whenReady().then(async () => {
     mainWindow?.webContents.send("job:progress", { id: job.id, progress });
   });
   queue.on("status", (job) => {
-    mainWindow?.webContents.send("job:status", job);
+    // 로그는 job:log로 따로 보낸다. 상태 이벤트에는 넣지 않는다.
+    const { logs: _logs, ...statusPayload } = job;
+    mainWindow?.webContents.send("job:status", statusPayload);
   });
   queue.on("log", (job, message) => {
     mainWindow?.webContents.send("job:log", { id: job.id, message });

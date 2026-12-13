@@ -7,6 +7,7 @@ import type { Job, JobState, ProgressSnapshot } from "../../common/types.js";
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
 import { resolveOutputPath, tempPathFor } from "./outputPaths.js";
+import { JobLogger } from "./jobLogger.js";
 
 interface QueueEvents {
   progress: (job: Job, progress: ProgressSnapshot) => void;
@@ -24,15 +25,12 @@ export class JobQueue extends EventEmitter {
   private readonly canceling = new Set<string>();
   /** 작업별 임시 출력 파일. 취소·실패 시 이 파일만 지운다. */
   private readonly tempOutputs = new Map<string, string>();
-  private readonly logsDir: string;
-  private readonly allLogPath: string;
+  private readonly logger: JobLogger;
   private caffeinate: import("node:child_process").ChildProcess | null = null;
 
   constructor() {
     super();
-    this.logsDir = path.join(process.cwd(), "logs");
-    fs.mkdirSync(this.logsDir, { recursive: true });
-    this.allLogPath = path.join(this.logsDir, "all.log");
+    this.logger = new JobLogger(path.join(process.cwd(), "logs"));
 
     // heartbeat: 이벤트가 빠져도 renderer가 상태를 다시 맞추게 한다.
     // 실패 판정은 runJob의 결과만 따른다. 여기서 상태를 바꾸면 실행 중인 작업과 충돌한다.
@@ -59,7 +57,7 @@ export class JobQueue extends EventEmitter {
       progress: { percent: 0, outTimeMs: 0 },
       encodeOptions: partial.encodeOptions,
       logs: [],
-      logPath: path.join(this.logsDir, `${id}.log`)
+      logPath: this.logger.logPathFor(id)
     };
     this.jobs.push(job);
     this.tick();
@@ -164,6 +162,7 @@ export class JobQueue extends EventEmitter {
         this.transition(next, "failed", error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
+        this.logger.close(next.id);
         this.running -= 1;
         if (this.running === 0) {
           this.stopCaffeinate();
@@ -185,9 +184,8 @@ export class JobQueue extends EventEmitter {
     if (job.encodeOptions?.runCaffeinate) this.ensureCaffeinate();
     const pushLog = (msg: string) => {
       const stamped = `${new Date().toISOString()} ${msg}`;
-      job.logs = [...(job.logs ?? []), stamped].slice(-500);
+      this.logger.write(job, stamped);
       this.emit("log", job, stamped);
-      this.appendLogFiles(job, stamped);
     };
 
     this.assertInputFile(job.inputPath);
@@ -263,31 +261,21 @@ export class JobQueue extends EventEmitter {
     const idx = this.jobs.findIndex((j) => j.id === jobId);
     if (idx === -1) return;
     const [job] = this.jobs.splice(idx, 1);
-    if (job?.logPath && fs.existsSync(job.logPath)) {
-      try {
-        fs.unlinkSync(job.logPath);
-      } catch (error) {
-        console.warn("[queue] failed to delete log file", error);
-      }
-    }
+    if (job) void this.logger.remove(job);
   }
 
-  readJobLog(jobId: string): string[] {
-    const job = this.jobs.find((j) => j.id === jobId);
-    if (job?.logPath && fs.existsSync(job.logPath)) {
-      try {
-        const content = fs.readFileSync(job.logPath, "utf8");
-        return content.split("\n").filter(Boolean);
-      } catch (error) {
-        console.warn("[queue] failed to read log file", error);
-        return job?.logs ?? [];
-      }
-    }
-    return job?.logs ?? [];
+  readJobLog(jobId: string): Promise<string[]> {
+    return this.logger.read(this.jobs.find((j) => j.id === jobId));
   }
 
   async readMetadata(filePath: string) {
     return this.exif.readSummary(filePath);
+  }
+
+  /** 원본과 결과물 메타를 exiftool 한 번으로 읽는다. */
+  async compareMetadata(sourcePath: string, encodedPath: string) {
+    const [source, encoded] = await this.exif.readSummaries([sourcePath, encodedPath]);
+    return { source: source ?? {}, encoded: encoded ?? {} };
   }
 
   private assertInputFile(inputPath: string) {
@@ -350,17 +338,6 @@ export class JobQueue extends EventEmitter {
       }
     } catch (error) {
       console.warn("[queue] failed to remove temp output", tempPath, error);
-    }
-  }
-
-  private appendLogFiles(job: Job, message: string) {
-    try {
-      if (job.logPath) {
-        fs.appendFileSync(job.logPath, message + "\n", "utf8");
-      }
-      fs.appendFileSync(this.allLogPath, `[${job.id}] ${message}\n`, "utf8");
-    } catch (error) {
-      console.warn("[queue] failed to write logs", error);
     }
   }
 

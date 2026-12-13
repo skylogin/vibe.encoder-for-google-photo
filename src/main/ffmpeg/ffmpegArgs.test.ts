@@ -62,6 +62,45 @@ describe("buildFfmpegArgs", () => {
   });
 });
 
+describe("인코더 선택", () => {
+  const opts = {
+    crf: 24,
+    preset: "veryslow",
+    threads: 2,
+    nice: 15,
+    x265Params: "bframes=8",
+    tagHvc1: true,
+    copyMetadata: true,
+    copyTimestamps: true,
+    outputPostfix: "_ffp",
+    runCaffeinate: true
+  };
+
+  it("기본은 libx265이고 stderr 통계 줄을 끈다", () => {
+    const args = buildFfmpegArgs(baseJob({ encodeOptions: opts }), defaults);
+    expect(valueAfter(args, "-c:v")).toBe("libx265");
+    expect(args).toContain("-nostats");
+    expect(valueAfter(args, "-pix_fmt")).toBe("yuv420p10le");
+  });
+
+  it("VideoToolbox를 고르면 crf·preset·x265-params 대신 품질 값을 쓴다", () => {
+    const args = buildFfmpegArgs(
+      baseJob({ encodeOptions: { ...opts, encoder: "hevc_videotoolbox", vtQuality: 70 } }),
+      defaults
+    );
+    expect(valueAfter(args, "-c:v")).toBe("hevc_videotoolbox");
+    expect(valueAfter(args, "-q:v")).toBe("70");
+    expect(valueAfter(args, "-pix_fmt")).toBe("p010le");
+    expect(args).not.toContain("-crf");
+    expect(args).not.toContain("-x265-params");
+  });
+
+  it("threads가 0이면 ffmpeg 자동 선택에 맡긴다", () => {
+    const args = buildFfmpegArgs(baseJob({ encodeOptions: { ...opts, threads: 0 } }), defaults);
+    expect(args).not.toContain("-threads");
+  });
+});
+
 describe("색 정보", () => {
   it("아이폰 HLG 원본이면 HLG로 기록한다", () => {
     const args = buildFfmpegArgs(baseJob(), defaults, {

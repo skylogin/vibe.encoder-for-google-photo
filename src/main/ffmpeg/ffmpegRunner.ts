@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import type { Job, ProgressSnapshot } from "../../common/types.js";
-import { parseProgressLine } from "./progressParser.js";
+import { LineSplitter, ProgressParser, RingBuffer } from "./progressParser.js";
 import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
 import { probeMedia, type ColorInfo, type MediaInfo } from "./mediaProbe.js";
 
@@ -18,11 +18,14 @@ export interface RunOptions {
   color?: ColorInfo;
 }
 
+/** 실패 메시지에 넣을 stderr 마지막 줄 수. */
+const STDERR_TAIL_LINES = 20;
+
 export class FfmpegRunner {
   private readonly ffmpegPath: string;
   private readonly defaultCrf: number;
   private readonly defaultPreset: string;
-  private readonly running = new Map<string, import("node:child_process").ChildProcess>();
+  private readonly running = new Map<string, ChildProcess>();
 
   constructor(options?: FfmpegOptions) {
     this.ffmpegPath = options?.ffmpegPath ?? "ffmpeg";
@@ -36,8 +39,6 @@ export class FfmpegRunner {
     onLog?: (message: string) => void,
     runOptions: RunOptions = {}
   ) {
-    const { durationMs } = runOptions;
-    const startedAt = Date.now();
     const args = buildFfmpegArgs(
       job,
       { crf: this.defaultCrf, preset: this.defaultPreset },
@@ -49,7 +50,11 @@ export class FfmpegRunner {
       job.encodeOptions?.nice
     );
 
-    const stderrBuffer: string[] = [];
+    const progressParser = new ProgressParser(runOptions.durationMs);
+    const stderrLines = new LineSplitter();
+    // 실패 메시지에는 마지막 몇 줄만 쓴다. 전체 stderr를 메모리에 쌓지 않는다.
+    const stderrTail = new RingBuffer<string>(STDERR_TAIL_LINES);
+
     const child = spawn(command, commandArgs, {
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -64,36 +69,29 @@ export class FfmpegRunner {
     console.log("[ffmpeg] start", startMsg);
     onLog?.(`[start] ${startMsg}`);
 
+    const handleStderrLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      stderrTail.push(trimmed);
+      onLog?.(`[stderr] ${trimmed}`);
+    };
+
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
-      const text = chunk.toString();
-      text.split("\n").forEach((line) => {
-        const progress = parseProgressLine(line, durationMs);
-        if (progress) {
-          enhanceEta(progress, durationMs, startedAt);
-          onProgress(progress);
-        }
-      });
+      progressParser.push(chunk).forEach(onProgress);
     });
 
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
-      const text = chunk.toString();
-      stderrBuffer.push(text);
-      text.split("\n").forEach((line) => {
-        const progress = parseProgressLine(line, durationMs);
-        if (progress) {
-          enhanceEta(progress, durationMs, startedAt);
-          onProgress(progress);
-        }
-        else if (line.trim()) onLog?.(`[stderr] ${line.trim()}`);
-      });
+      stderrLines.push(chunk).forEach(handleStderrLine);
     });
 
     const [code] = (await once(child, "close")) as [number | null, NodeJS.Signals | null];
+    progressParser.flush().forEach(onProgress);
+    stderrLines.flush().forEach(handleStderrLine);
     this.running.delete(job.id);
     if (code !== 0) {
-      const tail = stderrBuffer.slice(-5).join("").trim();
+      const tail = stderrTail.toArray().slice(-5).join("\n");
       onLog?.(`[exit ${code}] ${tail}`);
       throw new Error(`ffmpeg exited with code ${code}. stderr tail: ${tail}`);
     }
@@ -117,22 +115,3 @@ export class FfmpegRunner {
     return probeMedia(this.ffmpegPath, inputPath, onWarn);
   }
 }
-
-const enhanceEta = (progress: ProgressSnapshot, durationMs: number | undefined, startedAt: number) => {
-  if (!durationMs || durationMs <= 0) return;
-  progress.percent = Math.min(
-    100,
-    Math.max(0, progress.percent ?? (progress.outTimeMs / durationMs) * 100)
-  );
-  const elapsedMs = Date.now() - startedAt;
-  if (elapsedMs <= 0) return;
-  const speedRealtime = progress.outTimeMs / elapsedMs; // media ms per wall ms
-  if (speedRealtime > 0) {
-    const remaining = durationMs - progress.outTimeMs;
-    if (remaining <= 0) {
-      progress.etaMs = 0;
-    } else {
-      progress.etaMs = Math.max(0, remaining / speedRealtime);
-    }
-  }
-};

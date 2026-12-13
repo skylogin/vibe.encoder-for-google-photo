@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
 import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
@@ -36,6 +36,13 @@ export const QueueList = ({
   );
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
   const statusLabel = hasActive ? "진행중" : allDone ? "완료" : "대기중";
+  // 대기 순서는 목록 전체에서 한 번만 계산한다.
+  // 진행률만 바뀌면 같은 배열을 유지해 행이 다시 그려지지 않게 한다.
+  const queuedKey = jobs
+    .filter((j) => j.state === "queued")
+    .map((j) => j.id)
+    .join("\u0000");
+  const queuedOrder = useMemo(() => (queuedKey ? queuedKey.split("\u0000") : []), [queuedKey]);
 
   return (
     <section className="border border-slate-800 rounded-2xl bg-slate-900/80 shadow-lg shadow-slate-900/40 w-full overflow-visible flex flex-col h-[60vh]">
@@ -73,7 +80,7 @@ export const QueueList = ({
             onShowMetadata={onShowMetadata}
             onCompare={onCompare}
             onReorder={onReorder}
-            queuedOrder={jobs.filter((j) => j.state === "queued").map((j) => j.id)}
+            queuedOrder={queuedOrder}
           />
         ))}
       </div>
@@ -81,7 +88,8 @@ export const QueueList = ({
   );
 };
 
-const QueueRow = ({
+// 진행률이 바뀐 행만 다시 그린다.
+const QueueRow = memo(function QueueRow({
   job,
   onOpenLog,
   onCancel,
@@ -99,7 +107,7 @@ const QueueRow = ({
   onCompare?: (job: UiJob) => void;
   onReorder?: (ids: string[]) => void;
   queuedOrder: string[];
-}) => {
+}) {
   const percent = job.progress?.percent ?? 0;
   const etaMs =
     job.state === "done" || job.state === "failed" || job.state === "canceled"
@@ -146,7 +154,7 @@ const QueueRow = ({
       </div>
     </div>
   );
-};
+});
 
 const formatEta = (etaMs: number) => {
   const totalSec = Math.round(etaMs / 1000);

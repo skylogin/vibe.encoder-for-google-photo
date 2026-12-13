@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("encoderApi", {
   deleteJob: (jobId: string) => ipcRenderer.invoke("queue:delete", jobId),
   getJobLog: (jobId: string) => ipcRenderer.invoke("queue:getLog", jobId),
   getMetadata: (filePath: string) => ipcRenderer.invoke("queue:getMetadata", filePath),
+  compareMetadata: (sourcePath: string, encodedPath: string) =>
+    ipcRenderer.invoke("queue:compareMetadata", sourcePath, encodedPath),
   startQueue: () => ipcRenderer.invoke("queue:resume"),
   pauseQueue: () => ipcRenderer.invoke("queue:pause"),
   reorderQueue: (ids: string[]) => ipcRenderer.invoke("queue:reorder", ids),
@@ -27,6 +29,10 @@ declare global {
       deleteJob: (jobId: string) => Promise<void>;
       getJobLog: (jobId: string) => Promise<string[]>;
       getMetadata: (filePath: string) => Promise<Record<string, unknown>>;
+      compareMetadata: (
+        sourcePath: string,
+        encodedPath: string
+      ) => Promise<{ source: Record<string, unknown>; encoded: Record<string, unknown> }>;
       startQueue: () => Promise<void>;
       pauseQueue: () => Promise<void>;
       reorderQueue: (ids: string[]) => Promise<void>;
