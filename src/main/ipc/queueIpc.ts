@@ -50,6 +50,7 @@ export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: Conf
   ipcMain.handle(IpcChannel.startJob, (_event, raw: unknown) =>
     queue.startJob(parseString(raw, "작업 id", 64))
   );
+  ipcMain.handle(IpcChannel.list, () => queue.listJobs());
   ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());
   ipcMain.handle(IpcChannel.setEncodeOptions, (_event, raw: unknown) =>
     config.setEncodeOptions(raw)

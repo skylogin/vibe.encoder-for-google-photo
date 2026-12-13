@@ -4,6 +4,7 @@ import { buildOutputPath } from "../../common/outputPath.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
+import { mergeWithMainJobs } from "./jobList.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
 import { QueueList } from "./components/QueueList.js";
@@ -93,6 +94,8 @@ export const App = () => {
   }, []);
 
   useIpcStatus(setJobs, appendLiveLog);
+  useRestoreJobs(setJobs);
+  usePreventWindowDrop();
 
   const openLog = useCallback(async (id: string) => {
     setLogViewerJobId(id);
@@ -242,6 +245,41 @@ const useIpcStatus = (
     // 다시 실행되거나 화면이 내려가면 구독을 끊는다. 개발 모드에서 이벤트가 두 번 오지 않는다.
     return () => unsubscribers.forEach((off) => off());
   }, [setJobs, onLogLine]);
+};
+
+/**
+ * 화면을 새로 열면 main의 작업 목록을 받아 되살린다.
+ * 창을 닫았다 열거나 새로고침해도 진행 중인 작업이 목록에 남는다.
+ */
+const useRestoreJobs = (setJobs: (update: (prev: UiJob[]) => UiJob[]) => void) => {
+  useEffect(() => {
+    let active = true;
+    window.encoderApi
+      ?.listJobs()
+      .then((fromMain) => {
+        if (active) setJobs((prev) => mergeWithMainJobs(prev, fromMain));
+      })
+      .catch((error: unknown) => console.warn("[jobs] restore failed", error));
+    return () => {
+      active = false;
+    };
+  }, [setJobs]);
+};
+
+/**
+ * 드롭 영역 밖에 파일을 놓아도 창이 그 파일로 넘어가지 않게 한다.
+ * 드롭 영역은 자기 이벤트를 따로 처리한다.
+ */
+const usePreventWindowDrop = () => {
+  useEffect(() => {
+    const prevent = (event: DragEvent) => event.preventDefault();
+    window.addEventListener("dragover", prevent);
+    window.addEventListener("drop", prevent);
+    return () => {
+      window.removeEventListener("dragover", prevent);
+      window.removeEventListener("drop", prevent);
+    };
+  }, []);
 };
 
 /** 저장값이 바뀐 뒤 이 시간 동안 변경이 없으면 설정 파일에 쓴다. */

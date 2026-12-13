@@ -13,6 +13,7 @@ export const IpcChannel = {
   compareMetadata: "queue:compareMetadata",
   reorder: "queue:reorder",
   startJob: "queue:startJob",
+  list: "queue:list",
   getEncodeOptions: "config:getEncodeOptions",
   setEncodeOptions: "config:setEncodeOptions",
   progressEvent: "job:progress",
@@ -65,6 +66,8 @@ export interface EncoderApi {
   pauseQueue: () => Promise<void>;
   reorderQueue: (ids: string[]) => Promise<void>;
   startJob: (jobId: string) => Promise<void>;
+  /** main이 가진 작업 목록. 화면을 새로 열 때 목록을 되살린다. */
+  listJobs: () => Promise<JobStatusEvent[]>;
   getEncodeOptions: () => Promise<EncodeOptions>;
   setEncodeOptions: (options: EncodeOptions) => Promise<EncodeOptions>;
   onProgress: (listener: (payload: JobProgressEvent) => void) => Unsubscribe;
