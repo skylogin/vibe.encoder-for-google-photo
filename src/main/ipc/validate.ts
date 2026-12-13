@@ -98,6 +98,12 @@ export const parseAbsolutePath = (raw: unknown, name: string): string => {
   return value;
 };
 
+/** 절대 경로 배열을 검사한다. 상대 경로나 이상한 값이 하나라도 있으면 거부한다. */
+export const parseAbsolutePathArray = (raw: unknown, name: string): string[] => {
+  if (!Array.isArray(raw) || raw.length > 10000) throw new Error(`${name} 값이 잘못되었습니다.`);
+  return raw.map((item) => parseAbsolutePath(item, name));
+};
+
 export const parseStringArray = (raw: unknown, name: string): string[] => {
   if (!Array.isArray(raw) || raw.length > 10000) throw new Error(`${name} 값이 잘못되었습니다.`);
   return raw.map((item) => parseString(item, name, 64));

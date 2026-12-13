@@ -1,4 +1,5 @@
 import type { EncodeOptions, Job, ProgressSnapshot } from "./types.js";
+import type { ResolvedInputs } from "./inputFilter.js";
 
 /** IPC 채널 이름. main과 preload가 같은 값을 쓴다. */
 export const IpcChannel = {
@@ -14,6 +15,7 @@ export const IpcChannel = {
   reorder: "queue:reorder",
   startJob: "queue:startJob",
   list: "queue:list",
+  resolveInputs: "queue:resolveInputs",
   getEncodeOptions: "config:getEncodeOptions",
   setEncodeOptions: "config:setEncodeOptions",
   progressEvent: "job:progress",
@@ -68,6 +70,8 @@ export interface EncoderApi {
   startJob: (jobId: string) => Promise<void>;
   /** main이 가진 작업 목록. 화면을 새로 열 때 목록을 되살린다. */
   listJobs: () => Promise<JobStatusEvent[]>;
+  /** 드롭한 경로(파일·폴더)를 큐에 넣을 영상 목록으로 바꾼다. postfix로 결과물을 거른다. */
+  resolveInputs: (paths: string[], postfix: string) => Promise<ResolvedInputs>;
   getEncodeOptions: () => Promise<EncodeOptions>;
   setEncodeOptions: (options: EncodeOptions) => Promise<EncodeOptions>;
   onProgress: (listener: (payload: JobProgressEvent) => void) => Unsubscribe;

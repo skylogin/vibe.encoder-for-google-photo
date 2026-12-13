@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiJob, UiOptions } from "./types.js";
-import { buildOutputPath } from "../../common/outputPath.js";
+import { summarizeSkipped, VIDEO_EXTENSIONS } from "../../common/inputFilter.js";
+import { createQueuedJobs } from "./enqueue.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
@@ -47,28 +48,9 @@ export const App = () => {
     return () => window.removeEventListener("keydown", handler);
   }, [optionsOpen, logViewerJobId, metaTarget, diffJobId]);
 
-  const handleFiles = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const [inputNotice, setInputNotice] = useState<string | null>(null);
 
-    const newJobs: UiJob[] = Array.from(files).map((file) => {
-      const now = Date.now();
-      // 경로를 얻지 못하면 빈 문자열이다. main이 절대 경로가 아니라며 거부하고, 화면에 실패로 보인다.
-      const srcPath = window.encoderApi?.getPathForFile(file) || file.name;
-      // 화면 표시용 예상 경로다. 실제 경로는 main이 정해 상태 이벤트로 알려 준다.
-      const outputPath = buildOutputPath(srcPath, options.outputPostfix);
-      return {
-        id: crypto.randomUUID(),
-        inputPath: srcPath,
-        outputPath,
-        displayName: file.name,
-        createdAt: now,
-        updatedAt: now,
-        state: "queued",
-        progress: { percent: 0, outTimeMs: 0 },
-        encodeOptions: { ...options }
-      };
-    });
-
+  const enqueue = (newJobs: UiJob[]) => {
     setJobs((prev) => [...prev, ...newJobs]);
     newJobs.forEach((job) => {
       window.encoderApi
@@ -81,6 +63,37 @@ export const App = () => {
           );
         });
     });
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const api = window.encoderApi;
+    // 경로를 얻지 못하면 파일 이름만 남는다. main이 절대 경로가 아니라며 거부하고, 화면에 실패로 보인다.
+    const paths = Array.from(files).map((file) => api?.getPathForFile(file) || file.name);
+    const absolute = paths.filter((p) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p));
+    const unresolved = paths.filter((p) => !absolute.includes(p));
+
+    let accepted = unresolved;
+    try {
+      // 폴더를 펼치고 영상이 아닌 파일·결과물·임시 파일을 뺀다.
+      const resolved = absolute.length
+        ? await api?.resolveInputs(absolute, options.outputPostfix)
+        : undefined;
+      accepted = [...(resolved?.files ?? absolute), ...unresolved];
+      const skipped = resolved?.skipped ?? [];
+      setInputNotice(
+        skipped.length
+          ? `${skipped.length}개는 넣지 않았습니다: ${summarizeSkipped(skipped)}`
+          : accepted.length === 0
+            ? "넣을 영상 파일이 없습니다."
+            : null
+      );
+    } catch (error: unknown) {
+      // 거르기에 실패하면 모두 넣는다. main이 파일마다 다시 검사해 맞지 않는 파일은 실패로 보인다.
+      console.warn("[input] resolveInputs 실패", error);
+      accepted = paths;
+    }
+    enqueue(createQueuedJobs(accepted, options));
   };
 
   const onAttachClick = () => {
@@ -136,13 +149,23 @@ export const App = () => {
 
       <div className="grid gap-4 flex-1" style={{ gridTemplateRows: "auto 1fr" }}>
         <div className="flex flex-col gap-2">
-          <DropZone onFiles={handleFiles} onAttach={onAttachClick} />
+          <DropZone onFiles={(files) => void handleFiles(files)} onAttach={onAttachClick} />
+          {inputNotice && (
+            <p className="text-xs text-amber-300" role="status">
+              {inputNotice}
+            </p>
+          )}
           <input
             type="file"
             multiple
+            accept={[...VIDEO_EXTENSIONS].join(",")}
             ref={fileInputRef}
             className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={(e) => {
+              void handleFiles(e.target.files);
+              // 같은 파일을 다시 골라도 change가 일어나게 비운다.
+              e.target.value = "";
+            }}
           />
         </div>
 
