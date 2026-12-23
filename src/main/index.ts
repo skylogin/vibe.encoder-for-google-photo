@@ -6,6 +6,7 @@ import { JobQueue } from "./queue/jobQueue.js";
 import { registerQueueIpc } from "./ipc/queueIpc.js";
 import { ConfigManager } from "./config/configManager.js";
 import { PowerGuard } from "./power/powerGuard.js";
+import { sendToWindow } from "./window/sendToWindow.js";
 import { IpcChannel, type JobStatusEvent } from "../common/ipc.js";
 
 let mainWindow: BrowserWindow | null = null;
@@ -39,7 +40,7 @@ const waitForRenderer = async (filePath: string, attempts = 30, intervalMs = 500
 };
 
 const createWindow = async () => {
-  mainWindow = new ElectronBrowserWindow({
+  const window = new ElectronBrowserWindow({
     width: 1200,
     height: 1000,
     minHeight: 860,
@@ -53,10 +54,16 @@ const createWindow = async () => {
     }
   });
 
+  mainWindow = window;
+  // 닫힌 창을 다시 쓰지 않게 비운다. macOS는 창을 닫아도 앱이 계속 돈다.
+  window.on("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+  });
+
   // 드롭 영역 밖에 파일을 놓거나 링크를 누르면 Electron은 창을 그 주소로 옮긴다.
   // 그러면 앱 화면이 사라진다. 이 앱은 다른 주소로 갈 일이 없으므로 모두 막는다.
   // 같은 화면을 다시 여는 것(새로고침)은 허용한다.
-  const contents = mainWindow.webContents;
+  const contents = window.webContents;
   contents.on("will-navigate", (event, url) => {
     if (url === contents.getURL()) return;
     console.warn("[window] navigation blocked", url);
@@ -67,14 +74,16 @@ const createWindow = async () => {
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   try {
     if (devServerUrl) {
-      await mainWindow.loadURL(devServerUrl);
+      await window.loadURL(devServerUrl);
     } else {
       await waitForRenderer(rendererDist);
-      await mainWindow.loadFile(rendererDist);
+      await window.loadFile(rendererDist);
     }
   } catch (error) {
+    // 화면을 여는 중에 창을 닫았다. 다시 열 때 새 창을 만든다.
+    if (window.isDestroyed()) return;
     console.error("Failed to load renderer, falling back to source html", error);
-    await mainWindow.loadFile(rendererFallback);
+    await window.loadFile(rendererFallback);
   }
 };
 
@@ -82,16 +91,16 @@ app.whenReady().then(async () => {
   registerQueueIpc(ipcMain, queue, config);
   await createWindow();
   queue.on("progress", (job, progress) => {
-    mainWindow?.webContents.send(IpcChannel.progressEvent, { id: job.id, progress });
+    sendToWindow(mainWindow, IpcChannel.progressEvent, { id: job.id, progress });
   });
   queue.on("status", (job) => {
     // 로그는 job:log로 따로 보낸다. 상태 이벤트에는 넣지 않는다.
     const { logs: _logs, ...statusPayload } = job;
     const payload: JobStatusEvent = statusPayload;
-    mainWindow?.webContents.send(IpcChannel.statusEvent, payload);
+    sendToWindow(mainWindow, IpcChannel.statusEvent, payload);
   });
   queue.on("log", (job, message) => {
-    mainWindow?.webContents.send(IpcChannel.logEvent, { id: job.id, message });
+    sendToWindow(mainWindow, IpcChannel.logEvent, { id: job.id, message });
   });
 
   app.on("activate", () => {

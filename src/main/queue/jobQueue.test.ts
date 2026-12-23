@@ -45,13 +45,26 @@ beforeAll(() => {
     ].join("\n")
   );
   // -json: EXIF_JSON 값을 출력한다(없으면 빈 배열).
-  // EXIF_SLEEP이 있으면 메타 복사를 그만큼 끈다(후처리 중 취소 시험용).
+  // 메타 복사는 실제 exiftool처럼 <파일>_exiftool_tmp를 만들고, 있으면 실패한다.
+  // - SIGINT를 받으면 임시 파일을 지우고 끝난다. SIGTERM이면 남긴다.
+  // - EXIF_SLEEP: 메타 복사를 그만큼 끈다(후처리 중 취소 시험용).
+  // - EXIF_FAIL: 메타 복사가 실패한다. EXIF_NOOP: 파일을 바꾸지 않고 성공으로 끝난다.
   writeScript(
     "exiftool",
     [
       `echo "exiftool $*" >> "${"$"}{CALL_LOG}"`,
-      `if [ "$1" = "-json" ]; then echo "${"$"}{EXIF_JSON:-[]}"; exit 0; fi`,
-      `if [ -n "${"$"}{EXIF_SLEEP}" ]; then sleep "${"$"}{EXIF_SLEEP}"; fi`
+      `if [ "$1" = "-ver" ]; then echo 13.68; exit 0; fi`,
+      `for last; do :; done`,
+      `for arg; do if [ "$arg" = "-json" ]; then echo "${"$"}{EXIF_JSON:-[]}"; exit 0; fi; done`,
+      `if [ -n "${"$"}{EXIF_NOOP}" ]; then exit 0; fi`,
+      `tmp="${"$"}{last}_exiftool_tmp"`,
+      `if [ -e "$tmp" ]; then echo "Error: Temporary file already exists: $tmp" >&2; exit 1; fi`,
+      `echo partial > "$tmp"`,
+      `trap 'rm -f "$tmp"; exit 1' INT`,
+      `if [ -n "${"$"}{EXIF_SLEEP}" ]; then sleep "${"$"}{EXIF_SLEEP}" >/dev/null 2>&1 & wait $!; fi`,
+      `if [ -n "${"$"}{EXIF_FAIL}" ]; then echo "Error: broken" >&2; exit 1; fi`,
+      `rm -f "$tmp"`,
+      `touch -t 202601021200 "$last"`
     ].join("\n")
   );
   process.env.PATH = `${binDir}${path.delimiter}${originalPath}`;
@@ -69,6 +82,8 @@ beforeEach(() => {
   fs.writeFileSync(callLog, "");
   delete process.env.EXIF_JSON;
   delete process.env.EXIF_SLEEP;
+  delete process.env.EXIF_FAIL;
+  delete process.env.EXIF_NOOP;
   delete process.env.FFMPEG_SLEEP;
   delete process.env.FFMPEG_IGNORE_TERM;
   delete process.env.FFPROBE_JSON;
@@ -77,6 +92,7 @@ beforeEach(() => {
 const queues: JobQueue[] = [];
 afterEach(() => {
   queues.splice(0).forEach((q) => q.dispose());
+  vi.restoreAllMocks();
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.rmSync(logsDir, { recursive: true, force: true });
 });
@@ -400,5 +416,113 @@ describe("JobQueue 스트림·크기", () => {
     expect(jobB.state).toBe("done");
     expect(jobB.warnings?.[0]).toContain("원본");
     expect(fs.existsSync(jobB.outputPath)).toBe(true);
+  });
+});
+
+/** 작업 하나를 끝까지 돌리고 결과를 돌려준다. */
+const runOne = async (queue: JobQueue, input: string) => {
+  const partial = makeJob(input, "_ffp");
+  const done = waitForFinal(queue, partial.id!);
+  queue.enqueue(partial);
+  return done;
+};
+
+describe("JobQueue 인코딩 결과 지키기", () => {
+  const writeInput = (name: string) => {
+    const input = path.join(workDir, name);
+    // 결과물 크기 경고가 끼지 않게 원본을 크게 만든다.
+    fs.writeFileSync(input, "x".repeat(1000));
+    return input;
+  };
+
+  it("화면에 알리다 오류가 나도 작업은 끝까지 간다", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queue = newQueue();
+    const done = new Promise<Job>((resolve) => {
+      queue.on("status", (job) => {
+        if (["done", "failed"].includes(job.state)) resolve(job);
+        throw new TypeError("Object has been destroyed");
+      });
+    });
+    queue.on("log", () => {
+      throw new TypeError("Object has been destroyed");
+    });
+    queue.on("progress", () => {
+      throw new TypeError("Object has been destroyed");
+    });
+    queue.enqueue(makeJob(writeInput("J.MOV"), "_ffp"));
+    const job = await done;
+    expect(job.state).toBe("done");
+    expect(fs.existsSync(path.join(workDir, "J_ffp.MOV"))).toBe(true);
+  });
+
+  it("메타 복사 중에 취소하면 exiftool 임시 파일도 남기지 않고, 다시 돌리면 끝난다", async () => {
+    process.env.EXIF_SLEEP = "5";
+    const input = writeInput("K.MOV");
+    const queue = newQueue();
+    const partial = makeJob(input, "_ffp");
+    const temp = path.join(workDir, "K_ffp.encoding.MOV_exiftool_tmp");
+    queue.on("status", (job) => {
+      if (job.id !== partial.id || job.state !== "postprocess") return;
+      // exiftool이 임시 파일을 만든 뒤에 취소한다.
+      const timer = setInterval(() => {
+        if (!fs.existsSync(temp)) return;
+        clearInterval(timer);
+        queue.cancel(job.id);
+      }, 10);
+    });
+    const canceled = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    expect((await canceled).state).toBe("canceled");
+    expect(fs.readdirSync(workDir)).toEqual(["K.MOV"]);
+
+    delete process.env.EXIF_SLEEP;
+    const retried = await runOne(queue, input);
+    expect(retried.state).toBe("done");
+    expect(retried.warnings ?? []).toEqual([]);
+  });
+
+  it("예전에 남은 exiftool 임시 파일이 있으면 지우지 않고 다른 이름을 쓴다", async () => {
+    const input = writeInput("L.MOV");
+    const leftover = path.join(workDir, "L_ffp.encoding.MOV_exiftool_tmp");
+    fs.writeFileSync(leftover, "old");
+    const job = await runOne(newQueue(), input);
+    expect(job.state).toBe("done");
+    expect(job.outputPath).toBe(path.join(workDir, "L_ffp (1).MOV"));
+    expect(fs.readFileSync(leftover, "utf8")).toBe("old");
+  });
+
+  it("메타 복사가 실패해도 인코딩 결과를 남기고 경고한다", async () => {
+    process.env.EXIF_FAIL = "1";
+    const job = await runOne(newQueue(), writeInput("M.MOV"));
+    expect(job.state).toBe("done");
+    expect(job.warnings?.[0]).toContain("메타 복사 실패");
+    expect(fs.readFileSync(job.outputPath, "utf8")).toBe("encoded\n");
+    expect(fs.readdirSync(workDir).sort()).toEqual(["M.MOV", "M_ffp.MOV"]);
+  });
+
+  it("exiftool을 실행할 수 없으면 인코딩을 시작하기 전에 실패한다", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queue = new JobQueue({ logsDir, tools: { exiftool: path.join(workDir, "no-exiftool") } });
+    queues.push(queue);
+    const job = await runOne(queue, writeInput("N.MOV"));
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("exiftool을 실행할 수 없습니다");
+    expect(fs.readFileSync(callLog, "utf8")).not.toContain("ffmpeg ");
+  });
+
+  it("파일 시각이 촬영일로 바뀌지 않았으면 경고한다", async () => {
+    process.env.EXIF_NOOP = "1";
+    const job = await runOne(newQueue(), writeInput("O.MOV"));
+    expect(job.state).toBe("done");
+    expect(job.warnings?.[0]).toContain("파일 시각");
+  });
+
+  it("디스크 여유 공간이 원본보다 작으면 경고하고 계속한다", async () => {
+    const queue = new JobQueue({ logsDir, freeBytes: async () => 10 });
+    queues.push(queue);
+    const job = await runOne(queue, writeInput("P.MOV"));
+    expect(job.state).toBe("done");
+    expect(job.warnings?.[0]).toContain("디스크 여유 공간");
   });
 });

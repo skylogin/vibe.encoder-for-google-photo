@@ -7,7 +7,7 @@ import type { JobStatusEvent } from "../../common/ipc.js";
 import { DEFAULT_ENCODE_OPTIONS, DEFAULT_TOOL_PATHS } from "../../common/defaults.js";
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
-import { resolveOutputPath, tempPathFor } from "./outputPaths.js";
+import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
 import { JobLogger } from "./jobLogger.js";
 
@@ -28,9 +28,19 @@ export interface JobQueueOptions {
   logsDir: string;
   tools?: Partial<ToolPaths>;
   power?: PowerControl;
-  /** ffmpeg가 SIGTERM 뒤 끝나기를 기다리는 시간(ms). 테스트에서 줄인다. */
+  /** ffmpeg·exiftool이 종료 신호 뒤 끝나기를 기다리는 시간(ms). 테스트에서 줄인다. */
   killGraceMs?: number;
+  /** 폴더가 있는 디스크의 여유 공간(byte). 테스트에서 바꿔 끼운다. */
+  freeBytes?: (dir: string) => Promise<number>;
 }
+
+const diskFreeBytes = async (dir: string) => {
+  const { bavail, bsize } = await fs.promises.statfs(dir);
+  return bavail * bsize;
+};
+
+const toMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** 진행 중으로 보는 상태. 이 상태의 작업은 ffmpeg나 exiftool이 돌고 있을 수 있다. */
 const ACTIVE_STATES: ReadonlySet<JobState> = new Set([
@@ -62,6 +72,7 @@ export class JobQueue extends EventEmitter {
   /** 작업별 임시 출력 파일. 취소·실패 시 이 파일만 지운다. */
   private readonly tempOutputs = new Map<string, string>();
   private readonly logger: JobLogger;
+  private readonly freeBytes: (dir: string) => Promise<number>;
 
   constructor(options: JobQueueOptions) {
     super();
@@ -71,7 +82,8 @@ export class JobQueue extends EventEmitter {
       ffprobePath: tools.ffprobe,
       killGraceMs: options.killGraceMs
     });
-    this.exif = new ExifService(tools.exiftool);
+    this.exif = new ExifService(tools.exiftool, options.killGraceMs);
+    this.freeBytes = options.freeBytes ?? diskFreeBytes;
     this.power = options.power;
     this.logger = new JobLogger(options.logsDir);
 
@@ -217,6 +229,19 @@ export class JobQueue extends EventEmitter {
     return super.on(eventName, listener);
   }
 
+  /**
+   * 이벤트를 받는 쪽(화면)의 오류가 작업을 멈추지 않게 한다.
+   * 몇 시간짜리 인코딩이 화면 문제로 실패하면 안 된다.
+   */
+  emit(eventName: string | symbol, ...args: unknown[]): boolean {
+    try {
+      return super.emit(eventName, ...args);
+    } catch (error) {
+      console.error("[queue] event listener failed", eventName, error);
+      return true;
+    }
+  }
+
   /** 빈 자리만큼 대기 작업을 시작한다. */
   private tick() {
     while (this.startNext()) {
@@ -247,7 +272,7 @@ export class JobQueue extends EventEmitter {
         }
         console.error("[queue] job failed", { id: next.id, error });
         this.removeTempOutput(next);
-        this.transition(next, "failed", error instanceof Error ? error.message : String(error));
+        this.transition(next, "failed", messageOf(error));
       })
       .finally(() => {
         this.logger.close(next.id);
@@ -274,7 +299,14 @@ export class JobQueue extends EventEmitter {
       this.emit("log", job, stamped);
     };
 
+    const startedAt = Date.now();
     this.assertInputFile(job.inputPath);
+    const copyMetadata = job.encodeOptions?.copyMetadata ?? true;
+    const copyTimestamps = job.encodeOptions?.copyTimestamps ?? true;
+    // 인코딩은 오래 걸린다. 뒤에서 실패할 조건은 먼저 확인한다.
+    if (copyMetadata || copyTimestamps) await this.exif.assertAvailable();
+    await this.checkDiskSpace(job, pushLog);
+    if (this.canceling.has(job.id)) throw new Error("canceled before encode");
     // 출력 경로는 main이 정한다. 원본과 기존 파일은 절대 덮어쓰지 않는다.
     const finalPath = this.pickOutputPath(job);
     if (finalPath !== job.outputPath) {
@@ -331,18 +363,19 @@ export class JobQueue extends EventEmitter {
     // 후처리 동안 취소하면 exiftool을 끝낸다. 오류는 tick의 catch가 canceled로 처리한다.
     const aborter = new AbortController();
     this.aborters.set(job.id, aborter);
-    const copyMetadata = job.encodeOptions?.copyMetadata ?? true;
 
     this.transition(job, "postprocess");
-    await this.exif.copyMetadata(
-      job.inputPath,
+    const copied = await this.copyMetadata(
+      job,
       tempPath,
-      { copyMetadata, copyTimestamps: job.encodeOptions?.copyTimestamps ?? true },
-      aborter.signal
+      { copyMetadata, copyTimestamps },
+      aborter.signal,
+      pushLog
     );
     this.throwIfCanceled(job);
+    if (copied && copyTimestamps) this.checkTimestamps(job, tempPath, startedAt, pushLog);
 
-    if (copyMetadata) {
+    if (copied && copyMetadata) {
       this.transition(job, "verifying");
       await this.verifyMetadata(job, tempPath, aborter.signal, pushLog);
       this.throwIfCanceled(job);
@@ -357,6 +390,64 @@ export class JobQueue extends EventEmitter {
 
   private throwIfCanceled(job: Job) {
     if (this.canceling.has(job.id)) throw new Error("canceled during postprocess");
+  }
+
+  /**
+   * 메타와 파일 시각을 복사한다. 성공하면 true를 돌려준다.
+   * 실패해도 인코딩 결과는 남긴다. exiftool은 새 파일을 다 쓴 뒤에만 결과물을 바꾸므로
+   * 실패하면 결과물은 인코딩한 그대로다.
+   */
+  private async copyMetadata(
+    job: Job,
+    tempPath: string,
+    options: { copyMetadata: boolean; copyTimestamps: boolean },
+    signal: AbortSignal,
+    log: (msg: string) => void
+  ): Promise<boolean> {
+    try {
+      await this.exif.copyMetadata(job.inputPath, tempPath, options, signal);
+      return true;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      log(`[exif] 메타 복사 실패(결과물은 유지): ${messageOf(error)}`);
+      this.addWarning(job, "메타 복사 실패. 인코딩 결과는 남겼습니다. 로그를 확인하세요");
+      this.removeFile(exifTempPathFor(tempPath));
+      return false;
+    }
+  }
+
+  /**
+   * 파일 시각이 촬영일로 바뀌었는지 본다.
+   * 촬영일은 작업 시작보다 앞이다. 시작 뒤 시각이 남아 있으면 바뀌지 않은 것이다.
+   */
+  private checkTimestamps(
+    job: Job,
+    tempPath: string,
+    startedAt: number,
+    log: (msg: string) => void
+  ) {
+    if (fs.statSync(tempPath).mtimeMs < startedAt) return;
+    const message = "파일 시각을 촬영일로 바꾸지 못했습니다";
+    log(`[verify] 경고: ${message}. 원본에 촬영일이 없을 수 있습니다.`);
+    this.addWarning(job, message);
+  }
+
+  /**
+   * 여유 공간이 원본 크기보다 작으면 경고한다.
+   * 메타 복사는 결과물을 한 번 더 쓰므로 결과물의 두 배가 필요하다.
+   * 결과물 크기는 미리 알 수 없어서 막지는 않는다.
+   */
+  private async checkDiskSpace(job: Job, log: (msg: string) => void) {
+    try {
+      const inputSize = fs.statSync(job.inputPath).size;
+      const free = await this.freeBytes(path.dirname(job.inputPath));
+      if (free >= inputSize) return;
+      const message = `디스크 여유 공간(${toMb(free)})이 원본(${toMb(inputSize)})보다 작습니다`;
+      log(`[disk] 경고: ${message}. 인코딩이 중간에 실패할 수 있습니다.`);
+      this.addWarning(job, message);
+    } catch (error) {
+      log(`[disk] 여유 공간 확인 실패: ${messageOf(error)}`);
+    }
   }
 
   /**
@@ -379,7 +470,7 @@ export class JobQueue extends EventEmitter {
       }
     } catch (error) {
       if (signal.aborted) throw error;
-      log(`[verify] 메타 확인 실패(결과물은 유지): ${error instanceof Error ? error.message : String(error)}`);
+      log(`[verify] 메타 확인 실패(결과물은 유지): ${messageOf(error)}`);
     }
   }
 
@@ -402,12 +493,11 @@ export class JobQueue extends EventEmitter {
       const inputSize = fs.statSync(job.inputPath).size;
       const outputSize = fs.statSync(job.outputPath).size;
       if (outputSize < inputSize) return;
-      const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)}MB`;
-      const message = `결과물(${mb(outputSize)})이 원본(${mb(inputSize)})보다 큽니다`;
+      const message = `결과물(${toMb(outputSize)})이 원본(${toMb(inputSize)})보다 큽니다`;
       log(`[size] 경고: ${message}. 원본을 그대로 쓰는 편이 나을 수 있습니다.`);
       this.addWarning(job, message);
     } catch (error) {
-      log(`[size] 크기 비교 실패: ${error instanceof Error ? error.message : String(error)}`);
+      log(`[size] 크기 비교 실패: ${messageOf(error)}`);
     }
   }
 
@@ -479,12 +569,16 @@ export class JobQueue extends EventEmitter {
     const tempPath = this.tempOutputs.get(job.id);
     if (!tempPath) return;
     this.tempOutputs.delete(job.id);
+    this.removeFile(tempPath);
+    // exiftool이 강제로 끝나면 이 파일이 남고, 다음 메타 복사를 막는다.
+    this.removeFile(exifTempPathFor(tempPath));
+  }
+
+  private removeFile(filePath: string) {
     try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
+      fs.rmSync(filePath, { force: true });
     } catch (error) {
-      console.warn("[queue] failed to remove temp output", tempPath, error);
+      console.warn("[queue] failed to remove file", filePath, error);
     }
   }
 }

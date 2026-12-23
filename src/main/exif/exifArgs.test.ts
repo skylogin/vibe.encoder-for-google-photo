@@ -4,12 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildExifCopyArgs } from "./exifArgs.js";
+import { ExifService } from "./exifService.js";
 
 describe("buildExifCopyArgs", () => {
   it("메타와 시각 복사를 한 번의 실행으로 합친다", () => {
     expect(buildExifCopyArgs("/in.MOV", "/out.MOV", { copyMetadata: true, copyTimestamps: true })).toEqual([
       "-api",
       "QuickTimeUTC",
+      "-api",
+      "LargeFileSupport=1",
       "-overwrite_original",
       "-TagsFromFile",
       "/in.MOV",
@@ -26,6 +29,8 @@ describe("buildExifCopyArgs", () => {
     expect(buildExifCopyArgs("/in", "/out", { copyMetadata: true, copyTimestamps: false })).toEqual([
       "-api",
       "QuickTimeUTC",
+      "-api",
+      "LargeFileSupport=1",
       "-overwrite_original",
       "-TagsFromFile",
       "/in",
@@ -105,4 +110,21 @@ describe.skipIf(!canRunReal)("파일 시각(실제 exiftool, Asia/Seoul)", () =>
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each(["100%done.mov", "50%20done.mov", "a%f.mov"])(
+    "이름에 %%가 있어도 원본에서 복사한다: %s",
+    async (name) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exif-pct-"));
+      try {
+        const src = makeMov(dir, name);
+        const dst = makeMov(dir, "dst.mov");
+        await new ExifService().copyMetadata(src, dst);
+        // 2026-07-01T03:00:00Z. 시각이 맞으면 원본을 제대로 읽은 것이다.
+        expect(new Date(fs.statSync(dst).mtimeMs).toISOString()).toBe("2026-07-01T03:00:00.000Z");
+        expect(fs.readdirSync(dir).sort()).toEqual([name, "dst.mov"].sort());
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });
