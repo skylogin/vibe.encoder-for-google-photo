@@ -1,3 +1,9 @@
+/**
+ * 4GB가 넘는 영상도 끝까지 읽게 한다.
+ * exiftool 12.88부터는 기본값이다. 그 전 버전은 큰 파일의 메타를 읽지 못한다.
+ */
+export const LARGE_FILE_ARGS = ["-api", "LargeFileSupport=1"] as const;
+
 export interface ExifCopyOptions {
   copyMetadata: boolean;
   copyTimestamps: boolean;
@@ -20,7 +26,14 @@ export const buildExifCopyArgs = (
   options: ExifCopyOptions
 ): string[] | null => {
   if (!options.copyMetadata && !options.copyTimestamps) return null;
-  const args = ["-api", "QuickTimeUTC", "-overwrite_original", "-TagsFromFile", inputPath];
+  const args = [
+    "-api",
+    "QuickTimeUTC",
+    ...LARGE_FILE_ARGS,
+    "-overwrite_original",
+    "-TagsFromFile",
+    inputPath
+  ];
   if (options.copyMetadata) args.push("-All:All");
   if (options.copyTimestamps) {
     args.push(

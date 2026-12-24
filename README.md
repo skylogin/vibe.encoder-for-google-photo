@@ -17,6 +17,7 @@ Electron 45를 씁니다. macOS 12 이상이 필요합니다.
   - `<userData>` 위치: macOS `~/Library/Application Support/<앱 이름>`, Windows `%APPDATA%\<앱 이름>`
 - 잠자기 방지: 인코딩하는 동안만 켠다. caffeinate는 macOS에서만 쓴다. Windows에서는 nice를 쓰지 않는다
 - 메타 확인: 메타 복사 뒤 촬영일·기기·GPS가 결과물에 있는지 본다. 빠지면 로그에 경고를 남기고 결과물은 유지한다
+- 결과 보호: 인코딩 전에 exiftool과 디스크 여유 공간을 확인한다. 메타 복사가 실패해도 인코딩 결과는 남기고 경고한다
 - 취소: 메타 복사(exiftool) 중에 취소해도 exiftool을 멈추고 `canceled`로 끝낸다
 - UI: React + Tailwind, 드래그앤드롭/첨부, 옵션 레이어, 메타데이터 상세/비교
 

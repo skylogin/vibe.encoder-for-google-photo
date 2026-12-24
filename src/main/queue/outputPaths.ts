@@ -42,7 +42,9 @@ export const resolveOutputPath = ({
     isSamePath(candidate, inputPath, platform) ||
     reservedList.some((r) => isSamePath(candidate, r, platform)) ||
     exists(candidate) ||
-    exists(tempPathFor(candidate));
+    exists(tempPathFor(candidate)) ||
+    // 남은 exiftool 임시 파일이 있으면 메타 복사가 실패한다.
+    exists(exifTempPathFor(tempPathFor(candidate)));
 
   let candidate = buildOutputPath(inputPath, safePostfix);
   for (let n = 1; taken(candidate); n++) {
@@ -57,3 +59,6 @@ export const resolveOutputPath = ({
  * ffmpeg가 컨테이너 형식을 확장자로 고르므로 원래 확장자를 끝에 유지한다.
  */
 export const tempPathFor = (finalPath: string): string => buildOutputPath(finalPath, ".encoding");
+
+/** exiftool이 파일을 쓰는 동안 만드는 임시 파일 경로. exiftool이 정한 이름이다. */
+export const exifTempPathFor = (filePath: string): string => `${filePath}_exiftool_tmp`;

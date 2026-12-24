@@ -1,13 +1,33 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { buildExifCopyArgs } from "./exifArgs.js";
+import { buildExifCopyArgs, LARGE_FILE_ARGS } from "./exifArgs.js";
+import { withSafeSourcePath } from "./safeSourcePath.js";
+import { KILL_GRACE_MS } from "../ffmpeg/ffmpegRunner.js";
 import { findLostMetadata } from "../../common/metadataDiff.js";
 
-export class ExifService {
-  private readonly exiftoolPath: string;
+interface ExifResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
 
-  constructor(exiftoolPath = "exiftool") {
-    this.exiftoolPath = exiftoolPath;
+export class ExifService {
+  constructor(
+    private readonly exiftoolPath = "exiftool",
+    /** 취소한 뒤 exiftool이 스스로 끝나기를 기다리는 시간(ms). */
+    private readonly killGraceMs = KILL_GRACE_MS
+  ) {}
+
+  /** exiftool을 실행할 수 있는지 본다. 없으면 이해하기 쉬운 오류를 던진다. */
+  async assertAvailable(): Promise<void> {
+    const reason = await this.exec(["-ver"]).then(
+      ({ code, stderr }) => (code === 0 ? null : stderr.trim() || `종료 코드 ${code}`),
+      (error: unknown) => (error instanceof Error ? error.message : String(error))
+    );
+    if (reason) {
+      throw new Error(
+        `exiftool을 실행할 수 없습니다(${this.exiftoolPath}). 설치와 설정의 경로를 확인하세요: ${reason}`
+      );
+    }
   }
 
   /**
@@ -21,13 +41,20 @@ export class ExifService {
     options?: { copyMetadata?: boolean; copyTimestamps?: boolean },
     signal?: AbortSignal
   ) {
-    const args = buildExifCopyArgs(inputPath, outputPath, {
-      copyMetadata: options?.copyMetadata !== false,
-      copyTimestamps: options?.copyTimestamps !== false
+    await withSafeSourcePath(inputPath, async (sourcePath) => {
+      const args = buildExifCopyArgs(sourcePath, outputPath, {
+        copyMetadata: options?.copyMetadata !== false,
+        copyTimestamps: options?.copyTimestamps !== false
+      });
+      if (!args) return;
+      console.log("[exiftool] start", this.exiftoolPath, args.join(" "));
+      const { code, stderr } = await this.exec(args, signal);
+      if (code !== 0) {
+        throw new Error(
+          `metadata copy failed. stderr tail: ${stderr.trim().slice(-1000)}. ctx: ${JSON.stringify({ inputPath, outputPath })}`
+        );
+      }
     });
-    if (args) {
-      await this.run(args, "metadata copy failed", { inputPath, outputPath, step: "meta-copy" }, signal);
-    }
   }
 
   /**
@@ -37,31 +64,6 @@ export class ExifService {
   async verify(inputPath: string, outputPath: string, signal?: AbortSignal): Promise<string[]> {
     const [source, encoded] = await this.readSummaries([inputPath, outputPath], signal);
     return findLostMetadata(source ?? {}, encoded ?? {});
-  }
-
-  private async run(
-    args: string[],
-    errorMessage: string,
-    context?: Record<string, string>,
-    signal?: AbortSignal
-  ) {
-    const stderrBuffer: string[] = [];
-    console.log("[exiftool] start", this.exiftoolPath, args.join(" "));
-    const child = spawn(this.exiftoolPath, args, { stdio: ["ignore", "ignore", "pipe"], signal });
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk) => {
-      stderrBuffer.push(chunk.toString());
-    });
-    child.on("error", (err) => {
-      if (signal?.aborted) return;
-      console.error("[exiftool] spawn error", err);
-    });
-    const [code] = (await once(child, "close")) as [number | null];
-    if (signal?.aborted) throw new Error("exiftool canceled");
-    if (code !== 0) {
-      const tail = stderrBuffer.slice(-5).join("").trim();
-      throw new Error(`${errorMessage}. stderr tail: ${tail}. ctx: ${JSON.stringify(context)}`);
-    }
   }
 
   async readSummary(filePath: string): Promise<Record<string, unknown>> {
@@ -84,37 +86,56 @@ export class ExifService {
     return filePaths.map((p) => bySource.get(norm(p)) ?? {});
   }
 
-  private readJson(
+  private async readJson(
     filePaths: string[],
     signal?: AbortSignal
   ): Promise<Array<Record<string, unknown>>> {
+    const { code, stdout, stderr } = await this.exec([...LARGE_FILE_ARGS, "-json", ...filePaths], signal);
+    // exiftool은 파일 일부를 읽지 못하면 1을 돌려주지만 나머지 결과는 출력한다.
+    if (code !== 0 && !stdout.trim()) {
+      throw new Error(`exiftool exited with code ${code}: ${stderr}`);
+    }
+    const parsed: unknown = JSON.parse(stdout);
+    return (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>;
+  }
+
+  /**
+   * exiftool을 실행하고 끝날 때까지 기다린다.
+   * 취소하면 SIGINT를 보낸다. exiftool은 SIGINT를 받으면 쓰던 임시 파일을 지우고 끝난다.
+   * SIGTERM으로 끝내면 결과물만 한 임시 파일이 남는다.
+   * 프로세스가 정말 끝난 뒤에 오류를 던진다. 그래야 그다음 파일 정리와 겹치지 않는다.
+   */
+  private exec(args: string[], signal?: AbortSignal): Promise<ExifResult> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.exiftoolPath, ["-json", ...filePaths], {
-        stdio: ["ignore", "pipe", "pipe"],
-        signal
+      if (signal?.aborted) {
+        reject(new Error("exiftool canceled"));
+        return;
+      }
+      const child = spawn(this.exiftoolPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        child.kill("SIGINT");
+        killTimer = setTimeout(() => child.kill("SIGKILL"), this.killGraceMs);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const cleanup = () => {
+        clearTimeout(killTimer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      child.on("error", (error) => {
+        cleanup();
+        reject(error);
       });
-      const chunks: string[] = [];
-      child.stdout?.on("data", (chunk) => chunks.push(chunk.toString()));
-      const errors: string[] = [];
-      child.stderr?.on("data", (chunk) => errors.push(chunk.toString()));
-      child.on("error", (err) => reject(err));
       child.on("close", (code) => {
-        if (signal?.aborted) {
-          reject(new Error("exiftool canceled"));
-          return;
-        }
-        // exiftool은 파일 일부를 읽지 못하면 1을 돌려주지만 나머지 결과는 출력한다.
-        const text = chunks.join("");
-        if (code !== 0 && !text.trim()) {
-          reject(new Error(`exiftool exited with code ${code}: ${errors.join("")}`));
-          return;
-        }
-        try {
-          const parsed = JSON.parse(text);
-          resolve(Array.isArray(parsed) ? parsed : [parsed]);
-        } catch (error) {
-          reject(error);
-        }
+        cleanup();
+        if (signal?.aborted) reject(new Error("exiftool canceled"));
+        else resolve({ code, stdout, stderr });
       });
     });
   }
