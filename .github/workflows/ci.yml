@@ -12,11 +12,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# 검사에는 코드 읽기 권한만 필요하다.
+permissions:
+  contents: read
+
 jobs:
   check:
-    # 저장소 변수 CI_RUNNER가 있으면 그 러너(예: self-hosted 맥미니 라벨)를 쓴다.
-    # 변수가 없으면 GitHub 호스팅 macOS 러너를 쓴다.
-    runs-on: ${{ vars.CI_RUNNER || 'macos-latest' }}
+    # 공개 저장소에서는 self-hosted 러너를 쓰지 않는다.
+    # fork에서 온 PR이 그 컴퓨터에서 코드를 실행할 수 있다.
+    runs-on: macos-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 20
     env:
@@ -24,6 +28,9 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 설치 스크립트가 토큰을 읽지 못하게 저장소 설정에 남기지 않는다.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc

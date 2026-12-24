@@ -36,7 +36,7 @@ yarn dev       # renderer+main+electron 동시 실행
 - `yarn lint` : ESLint(typescript-eslint, react-hooks)
 - `yarn test` : Vitest 단위 테스트
 - `yarn verify` : 위 세 개를 순서대로 실행(`yarn check`는 yarn 내장 명령이라 쓰지 않는다)
-- CI: `.github/workflows/ci.yml`. 저장소 변수 `CI_RUNNER`로 러너 라벨을 고른다. 변수가 없으면 `macos-latest`를 쓴다.
+- CI: `.github/workflows/ci.yml`. GitHub 러너 `macos-latest`에서만 실행한다. 공개 저장소이므로 self-hosted 러너를 붙이지 않는다.
 
 ## 빌드/런 (개발)
 - `npm run build:main` : main 번들(tsc)
