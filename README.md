@@ -71,7 +71,7 @@ yarn dev       # renderer+main+electron 동시 실행
 - `npm run build:main` : main 번들(tsc)
 - `npm run dev:renderer` : Vite dev 서버
 - `npm run start:electron` : Electron 실행
-- `yarn dev` : 위 세 개를 동시에 실행
+- `yarn dev` : 위 세 개를 동시에 실행. 지난번에 만든 화면(`dist/renderer`)을 먼저 지워서, 코드를 새로 받은 뒤에도 예전 화면이 뜨지 않는다
 
 ## 참고
 - FFmpeg/ffprobe/exiftool은 별도 설치 필요. PATH를 먼저 보고, macOS에서는 Homebrew와 MacPorts 위치도 찾는다. 다른 곳에 있으면 `config.json`에 경로를 적는다. HDR 영상은 최신 ffmpeg가 필요하다(9.0.2에서 확인).
