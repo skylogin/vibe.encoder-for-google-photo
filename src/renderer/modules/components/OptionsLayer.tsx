@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { UiOptions } from "../types.js";
+import { SPEED_PRESETS, speedChoiceOf, type SpeedChoice } from "../speedChoice.js";
 import {
   DEFAULT_MIN_SAVING_PERCENT,
   DEFAULT_VT_QUALITY,
@@ -17,6 +18,7 @@ interface OptionsLayerProps {
 export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLayerProps) => {
   const encoder = options.encoder ?? "libx265";
   const isVt = encoder === "hevc_videotoolbox";
+  const speed = speedChoiceOf(options.preset);
   const isAuto = (options.mode ?? "auto") === "auto";
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -107,6 +109,30 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
               unit=""
               onChange={(v) => onChange({ ...options, vtQuality: v })}
             />
+          )}
+
+          {!isVt && (
+            <div>
+              <label className="flex justify-between mb-1 text-slate-300">
+                <span>속도</span>
+              </label>
+              <select
+                value={speed}
+                onChange={(e) => {
+                  const preset = SPEED_PRESETS[e.target.value as SpeedChoice];
+                  if (preset) onChange({ ...options, preset });
+                }}
+                className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-2 text-slate-100"
+              >
+                <option value="small">용량 우선 (veryslow, 가장 느림, 기본)</option>
+                <option value="fast">속도 우선 (slow)</option>
+                {speed === "custom" && <option value="custom">직접 고름 ({options.preset})</option>}
+              </select>
+              <div className="text-[11px] text-slate-400 mt-1">
+                속도 우선은 용량 우선보다 2~4배쯤 빠르고, 파일은 1~9% 커집니다. 화질 차이는 거의 없습니다. 공개 영상 4개로 잰
+                값이라 영상과 컴퓨터에 따라 다릅니다.
+              </div>
+            </div>
           )}
 
           <div className={`grid grid-cols-2 gap-4 ${isVt ? "opacity-40 pointer-events-none" : ""}`}>

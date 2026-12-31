@@ -14,7 +14,10 @@ const WHOLE_SAMPLE_SECONDS = 15;
 
 /** 시험에 쓰는 빠른 preset. */
 const SAMPLE_PRESET = "medium";
-/** 느린 preset의 결과는 medium보다 1.06~1.28배 컸다(영상 10개, 중앙값 1.13). */
+/**
+ * veryslow의 결과는 medium보다 1.06~1.28배 컸다(영상 10개, 중앙값 1.13).
+ * slow도 1.07~1.38배로 비슷했다(영상 4개, 중앙값 1.17).
+ */
 const SLOW_PRESET_FACTOR = 1.15;
 /** x265가 키프레임을 넣는 최대 간격(프레임). x265 기본값이다. */
 const DEFAULT_KEYINT = 250;
