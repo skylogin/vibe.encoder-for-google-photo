@@ -30,6 +30,20 @@ describe("ConfigManager", () => {
     expect(new ConfigManager(dir).getEncodeOptions().crf).toBe(20);
   });
 
+  it("예전 설정 파일의 값은 그대로 두고 새 옵션만 기본값으로 채운다", () => {
+    const dir = tmpDir();
+    const { mode: _mode, minSavingPercent: _min, ...old } = DEFAULT_ENCODE_OPTIONS;
+    fs.writeFileSync(
+      path.join(dir, "config.json"),
+      JSON.stringify({ encodeOptions: { ...old, crf: 21, preset: "slow" } })
+    );
+    expect(new ConfigManager(dir).getEncodeOptions()).toEqual({
+      ...DEFAULT_ENCODE_OPTIONS,
+      crf: 21,
+      preset: "slow"
+    });
+  });
+
   it("도구 경로를 읽고, 모르는 키는 지우지 않는다", () => {
     const dir = tmpDir();
     const file = path.join(dir, "config.json");

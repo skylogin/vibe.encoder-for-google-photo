@@ -1,6 +1,11 @@
 import { useEffect } from "react";
 import type { UiOptions } from "../types.js";
-import { DEFAULT_VT_QUALITY, X265_PRESETS } from "../../../common/defaults.js";
+import {
+  DEFAULT_MIN_SAVING_PERCENT,
+  DEFAULT_VT_QUALITY,
+  MIN_SAVING_RANGE,
+  X265_PRESETS
+} from "../../../common/defaults.js";
 
 interface OptionsLayerProps {
   options: UiOptions;
@@ -12,6 +17,7 @@ interface OptionsLayerProps {
 export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLayerProps) => {
   const encoder = options.encoder ?? "libx265";
   const isVt = encoder === "hevc_videotoolbox";
+  const isAuto = (options.mode ?? "auto") === "auto";
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -22,7 +28,7 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl p-6 w-[520px] shadow-xl relative">
+      <div className="bg-slate-900 border border-slate-700 rounded-xl p-6 w-[520px] max-h-[94vh] overflow-y-auto shadow-xl relative">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-lg font-semibold text-slate-100">옵션</h2>
           <div className="flex items-center gap-3">
@@ -39,6 +45,37 @@ export const OptionsLayer = ({ options, onClose, onChange, onReset }: OptionsLay
         </div>
 
         <div className="space-y-4 text-sm">
+          <div>
+            <label className="flex justify-between mb-1 text-slate-300">
+              <span>명령 선택</span>
+            </label>
+            <select
+              value={isAuto ? "auto" : "manual"}
+              onChange={(e) => onChange({ ...options, mode: e.target.value as UiOptions["mode"] })}
+              className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-2 text-slate-100"
+            >
+              <option value="auto">자동 (영상마다 짧게 시험해서 고름, 기본)</option>
+              <option value="manual">수동 (모든 영상에 아래 값을 그대로 씀)</option>
+            </select>
+            <div className="text-[11px] text-slate-400 mt-1">
+              {isAuto
+                ? "아래 값을 먼저 시험합니다. 충분히 줄지 않으면 SDR 영상만 화질을 조금 낮춰 보고, 그래도 안 되면 원본을 유지합니다."
+                : "결과물이 원본의 95%보다 크면 수동에서도 원본을 유지합니다."}
+            </div>
+          </div>
+
+          {isAuto && (
+            <LabeledRange
+              label="최소 절약 비율 (이만큼 줄지 않으면 원본 유지)"
+              value={options.minSavingPercent ?? DEFAULT_MIN_SAVING_PERCENT}
+              min={MIN_SAVING_RANGE.min}
+              max={MIN_SAVING_RANGE.max}
+              step={5}
+              unit="%"
+              onChange={(v) => onChange({ ...options, minSavingPercent: v })}
+            />
+          )}
+
           <div>
             <label className="flex justify-between mb-1 text-slate-300">
               <span>인코더</span>

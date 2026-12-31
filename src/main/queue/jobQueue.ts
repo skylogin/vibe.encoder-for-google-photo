@@ -2,10 +2,20 @@ import { EventEmitter } from "node:events";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Job, JobState, ProgressSnapshot, ToolPaths } from "../../common/types.js";
+import type {
+  EncodeOptions,
+  EncodePlan,
+  Job,
+  JobState,
+  ProgressSnapshot,
+  ToolPaths
+} from "../../common/types.js";
 import type { JobStatusEvent } from "../../common/ipc.js";
 import { DEFAULT_ENCODE_OPTIONS, DEFAULT_TOOL_PATHS } from "../../common/defaults.js";
 import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
+import { applyCandidate } from "../ffmpeg/encodeCandidates.js";
+import { planEncode } from "../ffmpeg/encodePlanner.js";
+import type { MediaInfo } from "../ffmpeg/mediaProbe.js";
 import { ExifService } from "../exif/exifService.js";
 import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
@@ -45,6 +55,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** 진행 중으로 보는 상태. 이 상태의 작업은 ffmpeg나 exiftool이 돌고 있을 수 있다. */
 const ACTIVE_STATES: ReadonlySet<JobState> = new Set([
+  "analyzing",
   "running",
   "postprocess",
   "verifying",
@@ -67,7 +78,7 @@ export class JobQueue extends EventEmitter {
   private readonly exif: ExifService;
   private readonly power?: PowerControl;
   private readonly canceling = new Set<string>();
-  /** 후처리(exiftool) 중인 작업을 끝내는 신호. */
+  /** 분석이나 후처리(exiftool) 중인 작업을 끝내는 신호. */
   private readonly aborters = new Map<string, AbortController>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   /** 작업별 임시 출력 파일. 취소·실패 시 이 파일만 지운다. */
@@ -92,7 +103,7 @@ export class JobQueue extends EventEmitter {
     // 실패 판정은 runJob의 결과만 따른다. 여기서 상태를 바꾸면 실행 중인 작업과 충돌한다.
     this.heartbeat = setInterval(() => {
       this.jobs.forEach((job) => {
-        if (job.state === "running") {
+        if (job.state === "analyzing" || job.state === "running") {
           this.emit("status", job);
           if (job.progress) this.emit("progress", job, job.progress);
         }
@@ -207,11 +218,11 @@ export class JobQueue extends EventEmitter {
       return;
     }
 
-    if (job.state === "running" || job.state === "postprocess" || job.state === "verifying") {
+    if (ACTIVE_STATES.has(job.state) && job.state !== "canceling") {
       job.state = "canceling";
       this.emit("status", job);
       const stopped = this.ffmpeg.stop(jobId);
-      // 후처리 중이면 exiftool도 끝낸다.
+      // 분석 중이면 다음 시험을 막고, 후처리 중이면 exiftool도 끝낸다.
       const aborter = this.aborters.get(jobId);
       aborter?.abort();
       this.emit(
@@ -262,7 +273,7 @@ export class JobQueue extends EventEmitter {
 
     this.running += 1;
     this.power?.acquire(next.encodeOptions?.runCaffeinate ?? false);
-    this.transition(next, "running");
+    this.transition(next, "analyzing");
     this.runJob(next)
       .catch((error) => {
         if (next.state === "canceled" || this.canceling.has(next.id)) {
@@ -333,10 +344,23 @@ export class JobQueue extends EventEmitter {
     }
     if (this.canceling.has(job.id)) throw new Error("canceled before encode");
 
+    // 취소하면 분석과 후처리(exiftool)를 끝낸다. 오류는 startNext의 catch가 canceled로 처리한다.
+    const aborter = new AbortController();
+    this.aborters.set(job.id, aborter);
+
     const inputBytes = fs.statSync(job.inputPath).size;
     const maxBytes = sizeLimitFor(inputBytes);
+    const options = { ...DEFAULT_ENCODE_OPTIONS, ...job.encodeOptions };
+    const plan = await this.plan(job, options, media, inputBytes, aborter.signal, pushLog);
+    if (this.canceling.has(job.id)) throw new Error("canceled before encode");
+    if (plan.action === "keep") {
+      this.keepOriginal(job, inputBytes, pushLog, plan.reason);
+      return;
+    }
+
+    this.transition(job, "running");
     const outcome = await this.ffmpeg.run(
-      job,
+      { ...job, encodeOptions: applyCandidate(options, plan.candidate) },
       (progress) => {
         job.progress = progress;
         this.emit("progress", job, progress);
@@ -369,10 +393,6 @@ export class JobQueue extends EventEmitter {
       return;
     }
 
-    // 후처리 동안 취소하면 exiftool을 끝낸다. 오류는 tick의 catch가 canceled로 처리한다.
-    const aborter = new AbortController();
-    this.aborters.set(job.id, aborter);
-
     this.transition(job, "postprocess");
     const copied = await this.copyMetadata(
       job,
@@ -399,6 +419,32 @@ export class JobQueue extends EventEmitter {
     this.commitOutput(job, tempPath, pushLog);
     this.recordEncoded(job, inputBytes, pushLog);
     this.finish(job);
+  }
+
+  /** 이 영상에 쓸 명령을 고르고, 화면에서 볼 수 있게 작업에 남긴다. */
+  private async plan(
+    job: Job,
+    options: EncodeOptions,
+    media: MediaInfo,
+    inputBytes: number,
+    signal: AbortSignal,
+    log: (msg: string) => void
+  ): Promise<EncodePlan> {
+    const plan = await planEncode({
+      options,
+      media,
+      inputBytes,
+      signal,
+      log,
+      sample: (sampleOptions, segment) =>
+        this.ffmpeg.sample(job.id, job.inputPath, sampleOptions, {
+          segment,
+          color: media.color,
+          videoIndex: media.streams?.video
+        })
+    });
+    job.plan = plan;
+    return plan;
   }
 
   private finish(job: Job) {
@@ -507,13 +553,18 @@ export class JobQueue extends EventEmitter {
    * 새 파일을 만들지 않고 원본을 유지한다. 실패가 아니므로 done으로 끝낸다.
    * 이미 잘 압축된 영상은 다시 인코딩하면 커질 수 있다.
    */
-  private keepOriginal(job: Job, inputBytes: number, log: (msg: string) => void) {
+  private keepOriginal(
+    job: Job,
+    inputBytes: number,
+    log: (msg: string) => void,
+    reason?: string
+  ) {
     this.removeTempOutput(job);
-    log(`[size] 원본 유지(${toMb(inputBytes)}): ${KEPT_ORIGINAL_MESSAGE}`);
+    log(`[size] 원본 유지(${toMb(inputBytes)}): ${reason ?? KEPT_ORIGINAL_MESSAGE}`);
     job.outputPath = "";
     // 앞에서 남긴 경고는 만들지 않은 결과물에 대한 것이라 지운다.
     job.warnings = undefined;
-    job.result = { kind: "kept-original", inputBytes };
+    job.result = { kind: "kept-original", inputBytes, reason };
     this.finish(job);
   }
 

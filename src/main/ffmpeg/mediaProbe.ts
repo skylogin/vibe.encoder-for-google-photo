@@ -18,9 +18,26 @@ export interface StreamSelection {
   skipped: string[];
 }
 
+/** 인코딩할 영상 스트림의 특성. 읽지 못한 값은 없다. */
+export interface VideoInfo {
+  codec?: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  pixFmt?: string;
+  /** 영상만의 비트레이트(bit/s). 오디오는 빼고 센다. */
+  bitrate?: number;
+  /** Dolby Vision 정보가 있는 영상인지. */
+  dolbyVision: boolean;
+}
+
 export interface MediaInfo {
   durationMs?: number;
   color: ColorInfo;
+  /** 영상 스트림이 없으면 없다. */
+  video?: VideoInfo;
+  /** 결과물에 담을 오디오의 크기(byte). 읽지 못한 트랙이 있으면 없다. */
+  audioBytes?: number;
   /** 스트림 정보를 읽지 못하면 없다. 그때는 예전처럼 전체를 담는다. */
   streams?: StreamSelection;
 }
@@ -90,8 +107,52 @@ const cleanColor = (value: unknown): string | undefined => {
   return v;
 };
 
+const positive = (value: unknown): number | undefined => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value.toLowerCase() : undefined;
+
+/** ffprobe의 "30000/1001" 같은 분수를 숫자로 바꾼다. "0/0"은 알 수 없음이다. */
+export const parseFrameRate = (value: unknown): number | undefined => {
+  if (typeof value !== "string") return undefined;
+  const [num, den = "1"] = value.split("/");
+  return positive(Number(num) / Number(den));
+};
+
+const parseVideoInfo = (stream: ProbeStream): VideoInfo => {
+  const sideData = Array.isArray(stream.side_data_list) ? (stream.side_data_list as ProbeStream[]) : [];
+  return {
+    codec: text(stream.codec_name),
+    width: positive(stream.width),
+    height: positive(stream.height),
+    // 아이폰 영상은 프레임 간격이 조금씩 다르다. 평균을 먼저 쓴다.
+    fps: parseFrameRate(stream.avg_frame_rate) ?? parseFrameRate(stream.r_frame_rate),
+    pixFmt: text(stream.pix_fmt),
+    bitrate: positive(stream.bit_rate),
+    dolbyVision: sideData.some((d) => /dovi|dolby vision/i.test(String(d.side_data_type)))
+  };
+};
+
+/** 담을 오디오의 크기를 비트레이트로 계산한다. 하나라도 모르면 undefined다. */
+const audioBytesOf = (
+  streams: ProbeStream[],
+  selection: StreamSelection,
+  durationMs: number | undefined
+): number | undefined => {
+  let bytes = 0;
+  for (const index of selection.audio) {
+    const bitrate = positive(streams.find((s) => s.index === index)?.bit_rate);
+    if (!bitrate || !durationMs) return undefined;
+    bytes += (bitrate / 8) * (durationMs / 1000);
+  }
+  return Math.round(bytes);
+};
+
 /**
- * `ffprobe -of json` 결과에서 길이와 첫 영상 스트림의 색 정보를 꺼낸다.
+ * `ffprobe -of json` 결과에서 길이와 첫 영상 스트림의 특성을 꺼낸다.
  */
 export const parseProbeOutput = (raw: string): MediaInfo => {
   let parsed: {
@@ -117,7 +178,11 @@ export const parseProbeOutput = (raw: string): MediaInfo => {
       space: cleanColor(video?.color_space)
     }
   };
-  if (streams) info.streams = streams;
+  if (video?.codec_type === "video") info.video = parseVideoInfo(video);
+  if (streams) {
+    info.streams = streams;
+    info.audioBytes = audioBytesOf(parsed.streams ?? [], streams, info.durationMs);
+  }
   return info;
 };
 
@@ -125,13 +190,19 @@ const PROBE_ARGS = [
   "-v",
   "error",
   "-show_entries",
-  "format=duration:stream=index,codec_type,codec_name,codec_tag_string,color_primaries,color_transfer,color_space:stream_disposition=attached_pic",
+  [
+    "format=duration",
+    "stream=index,codec_type,codec_name,codec_tag_string,color_primaries,color_transfer,color_space" +
+      ",bit_rate,width,height,avg_frame_rate,r_frame_rate,pix_fmt",
+    "stream_disposition=attached_pic",
+    "stream_side_data=side_data_type"
+  ].join(":"),
   "-of",
   "json"
 ];
 
 /**
- * ffprobe를 비동기로 한 번 실행해 길이와 색 정보를 읽는다.
+ * ffprobe를 비동기로 한 번 실행해 길이, 색 정보, 영상 특성을 읽는다.
  * main 프로세스를 막지 않는다. 실패하면 빈 정보를 돌려준다.
  */
 export const probeMedia = async (

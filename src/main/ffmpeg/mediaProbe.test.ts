@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ffprobePathFor, parseProbeOutput, selectStreams } from "./mediaProbe.js";
+import { ffprobePathFor, parseFrameRate, parseProbeOutput, selectStreams } from "./mediaProbe.js";
 
 describe("ffprobePathFor", () => {
   it("파일 이름만 ffprobe로 바꾼다", () => {
@@ -30,7 +30,7 @@ describe("parseProbeOutput", () => {
         ]
       })
     );
-    expect(info).toEqual({
+    expect(info).toMatchObject({
       durationMs: 12_345,
       color: { primaries: "bt2020", transfer: "arib-std-b67", space: "bt2020nc" }
     });
@@ -48,8 +48,60 @@ describe("parseProbeOutput", () => {
     expect(info.durationMs).toBeUndefined();
   });
 
+  it("영상 특성과 담을 오디오의 크기를 읽는다", () => {
+    const info = parseProbeOutput(
+      JSON.stringify({
+        format: { duration: "8.0" },
+        streams: [
+          {
+            index: 0,
+            codec_type: "video",
+            codec_name: "hevc",
+            width: 3840,
+            height: 2160,
+            pix_fmt: "yuv420p10le",
+            avg_frame_rate: "30000/1001",
+            r_frame_rate: "600/1",
+            bit_rate: "22700000",
+            side_data_list: [{ side_data_type: "DOVI configuration record" }]
+          },
+          { index: 1, codec_type: "audio", codec_name: "aac", bit_rate: "160000" },
+          { index: 2, codec_type: "audio", codec_tag_string: "apac", bit_rate: "900000" }
+        ]
+      })
+    );
+    expect(info.video).toEqual({
+      codec: "hevc",
+      width: 3840,
+      height: 2160,
+      fps: 30000 / 1001,
+      pixFmt: "yuv420p10le",
+      bitrate: 22_700_000,
+      dolbyVision: true
+    });
+    // 담지 않는 apac 트랙은 세지 않는다. 160kbit/s로 8초다.
+    expect(info.audioBytes).toBe(160_000);
+  });
+
+  it("오디오 비트레이트를 모르면 크기를 비워 두고, 오디오가 없으면 0이다", () => {
+    const video = { index: 0, codec_type: "video", codec_name: "h264" };
+    const probe = (streams: unknown[]) =>
+      parseProbeOutput(JSON.stringify({ format: { duration: "8.0" }, streams }));
+    expect(probe([video, { index: 1, codec_type: "audio", codec_name: "aac" }]).audioBytes).toBeUndefined();
+    expect(probe([video]).audioBytes).toBe(0);
+  });
+
   it("JSON이 아니면 빈 정보를 돌려준다", () => {
     expect(parseProbeOutput("not json")).toEqual({ color: {} });
+  });
+});
+
+describe("parseFrameRate", () => {
+  it("분수를 숫자로 바꾸고 0/0은 모르는 값으로 본다", () => {
+    expect(parseFrameRate("60/1")).toBe(60);
+    expect(parseFrameRate("25")).toBe(25);
+    expect(parseFrameRate("0/0")).toBeUndefined();
+    expect(parseFrameRate(undefined)).toBeUndefined();
   });
 });
 

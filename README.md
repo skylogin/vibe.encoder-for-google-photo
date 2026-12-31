@@ -6,6 +6,7 @@ Electron 45를 씁니다. macOS 12 이상이 필요합니다.
 
 ## 주요 기능
 - FFmpeg 인코딩: `libx265`, `-preset veryslow`, `-crf 24`, `yuv420p10le`, 원본 색 정보(아이폰 HLG, HDR10 PQ, SDR)를 ffprobe로 읽어 그대로 기록, `-tag:v hvc1`, 오디오 copy, `-map 0 -map_metadata 0 -movflags use_metadata_tags`
+- 명령 자동 선택(기본): 영상마다 비트레이트를 보고 짧게 시험 인코딩해서, 20% 이상 줄어들 명령을 고른다. 그런 명령이 없으면 인코딩하지 않고 원본을 유지한다. 옵션에서 최소 절약 비율을 바꾸거나 수동으로 돌릴 수 있다
 - 전문가 옵션: `x265-params` 커스텀, threads(0=자동), nice, 출력 postfix(기본 `_ffp`), caffeinate 옵션
 - 인코더 선택: libx265(기본) 또는 VideoToolbox 하드웨어 인코더(macOS, 빠름, 품질 1~100)
 - 메타데이터 보존: 인코딩 후 exiftool 한 번 실행으로 `-TagsFromFile <src> -All:All` + 생성/수정시각을 촬영일로 덮기

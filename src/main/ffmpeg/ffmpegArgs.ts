@@ -1,5 +1,6 @@
-import type { Job, VideoEncoder } from "../../common/types.js";
+import type { EncodeOptions, Job, VideoEncoder } from "../../common/types.js";
 import type { ColorInfo, StreamSelection } from "./mediaProbe.js";
+import type { SampleSegment } from "./sizePredictor.js";
 import { DEFAULT_VT_QUALITY } from "../../common/defaults.js";
 
 export interface FfmpegArgDefaults {
@@ -113,6 +114,46 @@ export const buildFfmpegArgs = (
   args.push(extras.outputPath ?? job.outputPath);
   return args;
 };
+
+/**
+ * 시험 인코딩 인자를 만든다. 영상만 인코딩하고 파일은 만들지 않는다.
+ * framecrc는 프레임마다 크기를 한 줄씩 출력하므로 지울 임시 파일이 없다.
+ */
+export const buildSampleArgs = (
+  inputPath: string,
+  options: EncodeOptions,
+  extras: { segment?: SampleSegment; color?: ColorInfo; videoIndex?: number }
+): string[] => {
+  const { segment } = extras;
+  const encoder = options.encoder ?? "libx265";
+  return [
+    "-hide_banner",
+    "-nostats",
+    "-v",
+    "error",
+    // 입력 앞에 두면 그 위치로 바로 이동한다. 앞부분을 모두 읽지 않는다.
+    ...(segment ? ["-ss", String(segment.start), "-t", String(segment.length)] : []),
+    "-i",
+    inputPath,
+    "-map",
+    extras.videoIndex === undefined ? "0:v:0" : `0:${extras.videoIndex}`,
+    ...buildVideoCodecArgs(encoder, options),
+    ...buildColorArgs(extras.color),
+    ...(options.threads ? ["-threads", String(options.threads)] : []),
+    ...(encoder === "libx265" && options.x265Params ? ["-x265-params", options.x265Params] : []),
+    "-f",
+    "framecrc",
+    "pipe:1"
+  ];
+};
+
+/** framecrc 출력에서 프레임 크기(byte)를 읽는다. 줄 형식: 스트림, dts, pts, 길이, 크기, 해시 */
+export const parseFrameSizes = (output: string): number[] =>
+  output
+    .split("\n")
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => Number(line.split(",")[4]))
+    .filter((size) => Number.isFinite(size) && size > 0);
 
 /**
  * nice 값이 있으면 nice로 ffmpeg를 감싼다.

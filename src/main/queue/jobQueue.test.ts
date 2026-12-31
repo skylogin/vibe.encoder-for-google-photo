@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Job } from "../../common/types.js";
+import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { JobQueue, type PowerControl } from "./jobQueue.js";
 
 /**
@@ -38,6 +39,14 @@ beforeAll(() => {
     "ffmpeg",
     [
       `echo "ffmpeg $*" >> "${"$"}{CALL_LOG}"`,
+      // 시험 인코딩은 파일을 만들지 않고 프레임 크기를 출력한다. 후보마다 SAMPLE_1~3의 크기를 쓴다.
+      `case "$*" in *framecrc*)`,
+      `  if [ -n "${"$"}{SAMPLE_SLEEP}" ]; then exec sleep "${"$"}{SAMPLE_SLEEP}"; fi`,
+      `  if [ -n "${"$"}{SAMPLE_FAIL}" ]; then echo broken >&2; exit 1; fi`,
+      `  case "$*" in *"-crf 26"*) size="${"$"}{SAMPLE_3}";; *aq-mode=2*) size="${"$"}{SAMPLE_2}";; *) size="${"$"}{SAMPLE_1}";; esac`,
+      `  printf '#tb 0: 1/600\\n0,          0,          0,       20, %8s, 0x01\\n' "$size"`,
+      `  exit 0`,
+      `esac`,
       `for last; do :; done`,
       `echo encoded > "$last"`,
       // FFMPEG_TOTAL_SIZE: 이만큼 썼다고 알린 뒤, 멈출 때까지 인코딩을 계속하는 것처럼 기다린다.
@@ -98,6 +107,7 @@ beforeEach(() => {
   delete process.env.FFMPEG_TOTAL_SIZE;
   delete process.env.EXIF_GROW;
   delete process.env.FFPROBE_JSON;
+  ["SAMPLE_1", "SAMPLE_2", "SAMPLE_3", "SAMPLE_SLEEP", "SAMPLE_FAIL"].forEach((k) => delete process.env[k]);
 });
 
 const queues: JobQueue[] = [];
@@ -128,7 +138,9 @@ const makeJob = (input: string, postfix: string): Partial<Job> => ({
     copyMetadata: true,
     copyTimestamps: true,
     outputPostfix: postfix,
-    runCaffeinate: false
+    runCaffeinate: false,
+    // 자동 선택은 아래 "명령 자동 선택"에서 따로 본다.
+    mode: "manual"
   }
 });
 
@@ -615,5 +627,101 @@ describe("JobQueue 인코딩 결과 지키기", () => {
     const job = await runOne(queue, writeInput("P.MOV"));
     expect(job.state).toBe("done");
     expect(job.warnings?.[0]).toContain("디스크 여유 공간");
+  });
+});
+
+describe("JobQueue 명령 자동 선택", () => {
+  /** 원본은 800바이트다. 80%는 640바이트이고, 시험 크기에는 1.15를 곱한다. */
+  const autoJob = (name: string) => {
+    const input = path.join(workDir, name);
+    fs.writeFileSync(input, ORIGINAL);
+    const partial = makeJob(input, "_ffp");
+    partial.encodeOptions = { ...DEFAULT_ENCODE_OPTIONS, nice: 0, runCaffeinate: false };
+    return partial;
+  };
+  const run = async (partial: Partial<Job>, queue = newQueue()) => {
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    return done;
+  };
+  const encodeCalls = () =>
+    fs
+      .readFileSync(callLog, "utf8")
+      .split("\n")
+      .filter((c) => c.startsWith("ffmpeg") && !c.includes("framecrc"));
+
+  it("분석한 뒤 고른 명령으로 인코딩하고, 작업의 옵션은 바꾸지 않는다", async () => {
+    Object.assign(process.env, { SAMPLE_1: "900", SAMPLE_2: "700", SAMPLE_3: "500" });
+    const queue = newQueue();
+    // 색 정보가 HLG가 아닌 SDR이어야 화질을 양보하는 후보를 쓴다.
+    process.env.FFPROBE_JSON = JSON.stringify({
+      format: { duration: "2.0" },
+      streams: [{ index: 0, codec_type: "video", codec_name: "h264", color_transfer: "bt709" }]
+    });
+    const states: string[] = [];
+    queue.on("status", (job) => {
+      if (states.at(-1) !== job.state) states.push(job.state);
+    });
+    const job = await run(autoJob("V.MOV"), queue);
+
+    expect(states).toEqual(["analyzing", "running", "postprocess", "verifying", "done"]);
+    expect(job.result?.kind).toBe("encoded");
+    expect(job.plan?.candidate?.order).toBe(3);
+    expect(job.plan?.predictedBytes).toBe(575);
+    expect(job.encodeOptions?.crf).toBe(24);
+    const [encode] = encodeCalls();
+    expect(encode).toContain("-preset veryslow -crf 26");
+    expect(encode).toContain("aq-mode=2:aq-strength=1.0");
+  });
+
+  it("충분히 줄지 않을 영상은 인코딩하지 않고 원본을 유지한다", async () => {
+    process.env.SAMPLE_1 = "790";
+    const job = await run(autoJob("W.MOV"));
+    expect(job.state).toBe("done");
+    expect(job.outputPath).toBe("");
+    expect(job.result).toMatchObject({ kind: "kept-original", inputBytes: 800 });
+    expect(job.result?.kind === "kept-original" && job.result.reason).toContain("114%");
+    expect(encodeCalls()).toEqual([]);
+    expect(fs.readdirSync(workDir)).toEqual(["W.MOV"]);
+  });
+
+  it("시험이 실패하면 지금 설정으로 인코딩하고 크기 한도는 그대로 지킨다", async () => {
+    process.env.SAMPLE_FAIL = "1";
+    expect((await run(autoJob("X.MOV"))).result?.kind).toBe("encoded");
+    expect(encodeCalls()[0]).toContain("-crf 24");
+    process.env.FFMPEG_TOTAL_SIZE = "761";
+    expect((await run(autoJob("Y.MOV"))).result?.kind).toBe("kept-original");
+  });
+
+  it("분석 중에 취소하면 바로 멈추고 파일을 남기지 않는다", async () => {
+    process.env.SAMPLE_SLEEP = "30";
+    const queue = newQueue();
+    const partial = autoJob("Z.MOV");
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    while (!fs.readFileSync(callLog, "utf8").includes("framecrc")) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(queue.hasActiveJobs()).toBe(true);
+    const started = Date.now();
+    queue.cancel(partial.id!);
+    expect((await done).state).toBe("canceled");
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(encodeCalls()).toEqual([]);
+    expect(fs.readdirSync(workDir)).toEqual(["Z.MOV"]);
+  });
+
+  it("분석 중에 앱을 끝내도 시험 프로세스를 멈춘다", async () => {
+    process.env.SAMPLE_SLEEP = "30";
+    const queue = newQueue();
+    const partial = autoJob("AA.MOV");
+    const done = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    await new Promise((r) => setTimeout(r, 300));
+    const started = Date.now();
+    await queue.shutdown(5000);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect((await done).state).toBe("canceled");
+    expect(fs.readdirSync(workDir)).toEqual(["AA.MOV"]);
   });
 });
