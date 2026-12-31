@@ -30,6 +30,7 @@ import {
 import { ExifService } from "../exif/exifService.js";
 import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
+import { formatBytes, savingTextOf } from "../../common/savings.js";
 import { KEPT_ORIGINAL_MESSAGE, sizeLimitFor } from "../../common/sizeLimit.js";
 import { JobLogger } from "./jobLogger.js";
 import type { QueueStore, StoredJob } from "./queueStore.js";
@@ -68,7 +69,6 @@ const diskFreeBytes = async (dir: string) => {
 /** 목록이 바뀐 뒤 저장하기까지 모으는 시간(ms). 파일을 많이 넣어도 한 번만 쓴다. */
 const SAVE_DELAY_MS = 200;
 
-const toMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** HDR 정보가 남는지 보려고 앞부분만 인코딩하는 길이(초). */
@@ -727,7 +727,7 @@ export class JobQueue extends EventEmitter {
       const inputSize = fs.statSync(job.inputPath).size;
       const free = await this.freeBytes(path.dirname(job.inputPath));
       if (free >= inputSize) return;
-      const message = `디스크 여유 공간(${toMb(free)})이 원본(${toMb(inputSize)})보다 작습니다`;
+      const message = `디스크 여유 공간(${formatBytes(free)})이 원본(${formatBytes(inputSize)})보다 작습니다`;
       log(`[disk] 경고: ${message}. 인코딩이 중간에 실패할 수 있습니다.`);
       this.addWarning(job, message);
     } catch (error) {
@@ -780,7 +780,7 @@ export class JobQueue extends EventEmitter {
     reason?: string
   ) {
     this.removeTempOutput(job);
-    log(`[size] 원본 유지(${toMb(inputBytes)}): ${reason ?? KEPT_ORIGINAL_MESSAGE}`);
+    log(`[size] 원본 유지(${formatBytes(inputBytes)}): ${reason ?? KEPT_ORIGINAL_MESSAGE}`);
     job.outputPath = "";
     // 앞에서 남긴 경고는 만들지 않은 결과물에 대한 것이라 지운다.
     job.warnings = undefined;
@@ -790,9 +790,8 @@ export class JobQueue extends EventEmitter {
 
   private recordEncoded(job: Job, inputBytes: number, log: (msg: string) => void) {
     const outputBytes = fs.statSync(job.outputPath).size;
-    const saved = Math.round((1 - outputBytes / inputBytes) * 100);
-    log(`[size] ${toMb(inputBytes)} -> ${toMb(outputBytes)} (${saved}% 절약)`);
     job.result = { kind: "encoded", inputBytes, outputBytes };
+    log(`[size] ${savingTextOf(job)}`);
   }
 
   deleteJob(jobId: string) {
