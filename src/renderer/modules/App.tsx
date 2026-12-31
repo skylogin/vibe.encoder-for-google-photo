@@ -7,7 +7,15 @@ import { reorderQueued } from "../../common/reorder.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
-import { useIpcStatus, usePaused, usePreventWindowDrop, useRestoreJobs, useSavedOptions } from "./hooks.js";
+import {
+  useIpcStatus,
+  useMissingTools,
+  usePaused,
+  usePreventWindowDrop,
+  useRestoreJobs,
+  useSavedOptions
+} from "./hooks.js";
+import { missingToolsText } from "./toolText.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
 import { QueueList } from "./components/QueueList.js";
@@ -21,6 +29,7 @@ export const App = () => {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [options, setOptions] = useSavedOptions();
   const [paused, togglePaused] = usePaused();
+  const missingTools = missingToolsText(useMissingTools());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [logViewerJobId, setLogViewerJobId] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -179,6 +188,11 @@ export const App = () => {
       <div className="grid gap-4 flex-1" style={{ gridTemplateRows: "auto 1fr" }}>
         <div className="flex flex-col gap-2">
           <DropZone onFiles={(files) => void handleFiles(files)} onAttach={onAttachClick} />
+          {missingTools && (
+            <p className="text-xs text-rose-300 select-text" role="alert">
+              {missingTools}
+            </p>
+          )}
           {inputNotice && (
             <p className="text-xs text-amber-300" role="status">
               {inputNotice}

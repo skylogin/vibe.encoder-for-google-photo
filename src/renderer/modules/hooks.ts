@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ToolName } from "../../common/types.js";
 import type { UiJob, UiOptions } from "./types.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { mergeWithMainJobs } from "./jobList.js";
@@ -45,6 +46,24 @@ export const useRestoreJobs = (setJobs: (update: (prev: UiJob[]) => UiJob[]) => 
       active = false;
     };
   }, [setJobs]);
+};
+
+/** 앱을 열 때 찾지 못한 도구. 화면에 설치 방법을 보일 때 쓴다. */
+export const useMissingTools = () => {
+  const [missing, setMissing] = useState<ToolName[]>([]);
+  useEffect(() => {
+    let active = true;
+    window.encoderApi
+      ?.getMissingTools()
+      .then((tools) => {
+        if (active) setMissing(tools);
+      })
+      .catch((error: unknown) => console.warn("[tools] check failed", error));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return missing;
 };
 
 /** 일시정지 상태. main의 값을 따른다. 바꿀 때도 main에 요청하고 알림을 기다린다. */

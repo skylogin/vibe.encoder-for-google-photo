@@ -6,6 +6,7 @@ import { JobQueue } from "./queue/jobQueue.js";
 import { QueueStore } from "./queue/queueStore.js";
 import { registerQueueIpc } from "./ipc/queueIpc.js";
 import { ConfigManager } from "./config/configManager.js";
+import { findTools } from "./tools/toolFinder.js";
 import { PowerGuard } from "./power/powerGuard.js";
 import { sendToWindow } from "./window/sendToWindow.js";
 import { IpcChannel, type JobStatusEvent } from "../common/ipc.js";
@@ -27,9 +28,11 @@ if (!isFirstInstance) app.exit(0);
  */
 const userDataDir = app.getPath("userData");
 const config = new ConfigManager(process.env.ENCODER_CONFIG_DIR ?? userDataDir);
+const tools = findTools(config.getConfig().ffmpeg);
+if (tools.missing.length) console.warn("[tools] 찾지 못한 도구", tools.missing);
 const queue = new JobQueue({
   logsDir: path.join(userDataDir, "logs"),
-  tools: config.getConfig().ffmpeg,
+  tools: tools.paths,
   // 잠자기 방지는 인코딩하는 동안만 켠다.
   power: new PowerGuard({ blocker: powerSaveBlocker }),
   store: new QueueStore(userDataDir)
@@ -99,7 +102,7 @@ const createWindow = async () => {
 
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
-  registerQueueIpc(ipcMain, queue, config);
+  registerQueueIpc(ipcMain, queue, config, tools.missing);
   queue.on("progress", (job, progress) => {
     sendToWindow(mainWindow, IpcChannel.progressEvent, { id: job.id, progress });
   });
