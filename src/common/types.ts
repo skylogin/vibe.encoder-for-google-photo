@@ -109,3 +109,5 @@ export interface ToolPaths {
   ffprobe: string;
   exiftool: string;
 }
+
+export type ToolName = keyof ToolPaths;

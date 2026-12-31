@@ -1,6 +1,7 @@
 import type { IpcMain } from "electron";
 import { IpcChannel } from "../../common/ipc.js";
 import type { JobQueue } from "../queue/jobQueue.js";
+import type { ToolName } from "../../common/types.js";
 import type { ConfigManager } from "../config/configManager.js";
 import { classifyInput, SKIP_REASON_LABEL } from "../../common/inputFilter.js";
 import { resolveInputs } from "../queue/inputResolver.js";
@@ -17,7 +18,12 @@ import {
  * renderer 요청을 받는다. 모든 입력값은 검사한 뒤에 큐로 넘긴다.
  * 출력 경로는 renderer에서 받지 않는다. 큐가 정한다.
  */
-export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: ConfigManager) => {
+export const registerQueueIpc = (
+  ipcMain: IpcMain,
+  queue: JobQueue,
+  config: ConfigManager,
+  missingTools: ToolName[]
+) => {
   ipcMain.handle(IpcChannel.add, (_event, raw: unknown) => {
     const request = parseAddJobRequest(raw);
     // 화면이 거르지 못한 입력도 여기서 한 번 더 막는다. 거부 이유는 화면에 실패로 보인다.
@@ -68,6 +74,7 @@ export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: Conf
     const postfix = typeof rawPostfix === "string" ? sanitizePostfix(rawPostfix) : "";
     return resolveInputs(paths, { postfix });
   });
+  ipcMain.handle(IpcChannel.getMissingTools, () => missingTools);
   ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());
   ipcMain.handle(IpcChannel.setEncodeOptions, (_event, raw: unknown) =>
     config.setEncodeOptions(raw)

@@ -44,6 +44,8 @@ Main (Electron)
 - `src/renderer`: React UI, DropZone/QueueList/OptionsLayer/Metadata/Logs 등
 - `<userData>/logs`: `all.log` + per-job 로그
 - `src/common/ipc.ts`: IPC 채널 이름과 요청·이벤트 타입
+- `src/main/tools`: ffmpeg·ffprobe·exiftool 위치 찾기. Finder에서 연 앱은 터미널의 PATH를 받지 못한다
+- `scripts/build-mac.mjs`, `scripts/smoke-mac.mjs`: 설치용 앱 만들기와 실행 확인
 - `src/main/power`: 잠자기 방지(PowerGuard)
 - `src/testing`: 테스트에서만 쓰는 도우미
 - `docs`: 아키텍처/상태 정의

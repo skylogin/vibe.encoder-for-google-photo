@@ -27,6 +27,22 @@ Electron 45를 씁니다. macOS 12 이상이 필요합니다.
 - 취소: 메타 복사(exiftool) 중에 취소해도 exiftool을 멈추고 `canceled`로 끝낸다
 - UI: React + Tailwind, 드래그앤드롭/첨부, 옵션 레이어, 메타데이터 상세/비교
 
+## 설치용 앱 (macOS)
+저장소를 받은 Mac에서 직접 만든다. 만든 앱에는 그 Mac의 칩(Apple Silicon 또는 Intel)에 맞는 실행 파일이 들어간다.
+
+```bash
+brew install ffmpeg exiftool
+yarn install
+yarn dist:mac   # release/ 폴더에 .dmg가 나온다
+```
+
+`.dmg`를 열고 앱을 응용 프로그램 폴더로 옮긴다. ffmpeg와 exiftool은 앱에 들어 있지 않다. Homebrew나 MacPorts로 설치하면 앱이 찾고, 찾지 못하면 화면에 설치 방법을 보인다.
+
+Apple 인증서로 서명하지 않은 앱이다.
+- 직접 만든 Mac에서는 그대로 열린다.
+- 다른 Mac으로 보내면 macOS가 막는다. 한 번 열어 본 뒤 **시스템 설정 > 개인정보 보호 및 보안**에서 **그래도 열기**를 눌러야 한다.
+- 경고 없이 나눠 주려면 Apple Developer 계정으로 서명하고 공증해야 한다. `scripts/build-mac.mjs`의 서명 부분을 바꾼다.
+
 ## 문서
 - `docs/architecture.md`: 전체 흐름, 폴더 구조, 기본 옵션, caffeinate/메타 흐름
 - `docs/queue-states.md`: 상태 전이, canceling/canceled 처리, ETA/로그 노트
@@ -43,7 +59,8 @@ yarn dev       # renderer+main+electron 동시 실행
 - `yarn lint` : ESLint(typescript-eslint, react-hooks)
 - `yarn test` : Vitest 단위 테스트
 - `yarn verify` : 위 세 개를 순서대로 실행(`yarn check`는 yarn 내장 명령이라 쓰지 않는다)
-- CI: `.github/workflows/ci.yml`. GitHub 러너 `macos-latest`에서만 실행한다. 공개 저장소이므로 self-hosted 러너를 붙이지 않는다.
+- `yarn smoke:mac <영상> <폴더>` : 만든 앱을 Finder에서 연 것처럼 띄워 영상 하나를 인코딩하고 화면을 저장한다(macOS)
+- CI: `.github/workflows/ci.yml`. 위 검사와 설치용 앱 만들기, 앱 실행을 확인한다. GitHub 러너 `macos-latest`에서만 실행한다. 공개 저장소이므로 self-hosted 러너를 붙이지 않는다.
 
 ## 빌드/런 (개발)
 - `npm run build:main` : main 번들(tsc)
@@ -52,5 +69,5 @@ yarn dev       # renderer+main+electron 동시 실행
 - `yarn dev` : 위 세 개를 동시에 실행
 
 ## 참고
-- FFmpeg/ffprobe/exiftool은 별도 설치 필요(자동 경로 탐색 예정). HDR 영상은 최신 ffmpeg가 필요하다(9.0.2에서 확인).
+- FFmpeg/ffprobe/exiftool은 별도 설치 필요. PATH를 먼저 보고, macOS에서는 Homebrew와 MacPorts 위치도 찾는다. 다른 곳에 있으면 `config.json`에 경로를 적는다. HDR 영상은 최신 ffmpeg가 필요하다(9.0.2에서 확인).
 - macOS 우선; Windows/Linux 포팅을 고려해 모듈화.

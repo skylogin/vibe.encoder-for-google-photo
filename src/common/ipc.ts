@@ -1,4 +1,4 @@
-import type { EncodeOptions, Job, ProgressSnapshot } from "./types.js";
+import type { EncodeOptions, Job, ProgressSnapshot, ToolName } from "./types.js";
 import type { ResolvedInputs } from "./inputFilter.js";
 
 /** IPC 채널 이름. main과 preload가 같은 값을 쓴다. */
@@ -20,6 +20,7 @@ export const IpcChannel = {
   resolveInputs: "queue:resolveInputs",
   getEncodeOptions: "config:getEncodeOptions",
   setEncodeOptions: "config:setEncodeOptions",
+  getMissingTools: "tools:getMissing",
   progressEvent: "job:progress",
   statusEvent: "job:status",
   logEvent: "job:log",
@@ -81,6 +82,8 @@ export interface EncoderApi {
   resolveInputs: (paths: string[], postfix: string) => Promise<ResolvedInputs>;
   getEncodeOptions: () => Promise<EncodeOptions>;
   setEncodeOptions: (options: EncodeOptions) => Promise<EncodeOptions>;
+  /** 앱을 열 때 찾지 못한 도구. 비어 있으면 모두 있다. */
+  getMissingTools: () => Promise<ToolName[]>;
   onProgress: (listener: (payload: JobProgressEvent) => void) => Unsubscribe;
   onStatus: (listener: (payload: JobStatusEvent) => void) => Unsubscribe;
   onLog: (listener: (payload: JobLogEvent) => void) => Unsubscribe;
