@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyInput, summarizeSkipped } from "./inputFilter.js";
+import { classifyInput, describeSkipped, summarizeSkipped } from "./inputFilter.js";
 
 describe("classifyInput", () => {
   it("아이폰·안드로이드 영상은 넣는다(대소문자 무시)", () => {
@@ -32,6 +32,30 @@ describe("classifyInput", () => {
   it("postfix의 정규식 글자를 그대로 비교한다", () => {
     expect(classifyInput("/v/IMG_1.x.MOV", ".x")).toBe("already-encoded");
     expect(classifyInput("/v/IMG_1ax.MOV", ".x")).toBeNull();
+  });
+});
+
+describe("classifyInput 예전 postfix", () => {
+  it("예전 postfix로 만든 결과물은 이유를 따로 알린다", () => {
+    const used = ["_new_fp", "_ffp"];
+    expect(classifyInput("/v/IMG_1_ffp.MOV", "_new_fp", used)).toBe("old-output");
+    expect(classifyInput("/v/IMG_1_ffp (1).MOV", "_new_fp", used)).toBe("old-output");
+    expect(classifyInput("/v/IMG_1_ffp_new_fp.MOV", "_new_fp", used)).toBe("already-encoded");
+    expect(classifyInput("/v/IMG_1.MOV", "_new_fp", used)).toBeNull();
+    // 지금 postfix를 비워도 예전 결과물은 알아본다. 기억한 값이 비어 있으면 무시한다.
+    expect(classifyInput("/v/IMG_1_ffp.MOV", "", used)).toBe("old-output");
+    expect(classifyInput("/v/IMG_1.MOV", "", [""])).toBeNull();
+  });
+});
+
+describe("describeSkipped", () => {
+  it("개수를 넘은 영상이 있을 때만 이어서 넣는 방법을 알린다", () => {
+    expect(describeSkipped([{ path: "/a", reason: "not-video" }])).toBe(
+      "1개는 넣지 않았습니다: 영상 파일이 아님 1개"
+    );
+    expect(describeSkipped([{ path: "/a", reason: "over-limit" }])).toBe(
+      "1개는 넣지 않았습니다: 한 번에 넣는 2,000개를 넘은 영상 1개. 같은 폴더나 파일을 다시 넣으면 남은 영상을 이어서 담습니다."
+    );
   });
 });
 

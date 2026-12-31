@@ -76,7 +76,11 @@ export const registerQueueIpc = (
     const paths = parseAbsolutePathArray(rawPaths, "입력 파일");
     const postfix = typeof rawPostfix === "string" ? sanitizePostfix(rawPostfix) : "";
     const pending = queue.pendingInputs();
-    return resolveInputs(paths, { postfix, isQueued: (filePath) => pending.has(pathKey(filePath)) });
+    return resolveInputs(paths, {
+      postfix,
+      usedPostfixes: config.getUsedPostfixes(),
+      isQueued: (filePath) => pending.has(pathKey(filePath))
+    });
   });
   // 경로는 화면에서 받지 않는다. 목록에 있는 작업의 파일만 보인다.
   ipcMain.handle(IpcChannel.reveal, (_event, raw: unknown) => {

@@ -66,6 +66,38 @@ describe("resolveInputs", () => {
     expect(result.files).toEqual([a]);
   });
 
+  it("postfix를 바꿔도 예전 결과물은 빼고, 다시 넣을 수 있게 크기를 알려 준다", async () => {
+    const original = touch("IMG_1.MOV");
+    const old = touch("IMG_2_ffp.MOV");
+    const result = await resolveInputs([dir, old], { postfix: "_new_fp", usedPostfixes: ["_ffp"] });
+    expect(result.files).toEqual([original]);
+    expect(result.skipped).toEqual([{ path: old, reason: "old-output" }]);
+    expect(result.sizes).toEqual({ [original]: 1, [old]: 1 });
+  });
+
+  it("개수를 넘은 영상은 빼고 알리며, 다시 넣으면 남은 영상을 담는다", async () => {
+    const paths = ["1", "2", "3", "4", "5"].map((n) => touch(`IMG_${n}.MOV`));
+    touch("IMG_1_ffp.MOV");
+    touch("IMG_6.HEIC");
+    const options = { postfix: "_ffp", maxFiles: 2 };
+
+    // 이미 변환한 IMG_1은 개수에 들지 않는다.
+    const first = await resolveInputs([dir], options);
+    expect(first.files).toEqual([paths[1], paths[2]]);
+    expect(first.skipped.filter((s) => s.reason === "over-limit").map((s) => s.path)).toEqual([
+      paths[3],
+      paths[4]
+    ]);
+    expect(Object.keys(first.sizes)).toEqual([paths[0], paths[1], paths[2]]);
+
+    const second = await resolveInputs([dir], {
+      ...options,
+      isQueued: (p) => first.files.includes(p)
+    });
+    expect(second.files).toEqual([paths[3], paths[4]]);
+    expect(second.skipped.some((s) => s.reason === "over-limit")).toBe(false);
+  });
+
   it("없는 경로는 찾을 수 없음으로 뺀다", async () => {
     const result = await resolveInputs([path.join(dir, "missing.MOV")], { postfix: "_ffp" });
     expect(result.skipped).toEqual([{ path: path.join(dir, "missing.MOV"), reason: "not-found" }]);

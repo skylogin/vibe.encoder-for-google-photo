@@ -165,6 +165,10 @@ app.whenReady().then(async () => {
   queue.on("log", (job, message) => {
     sendToWindow(mainWindow, IpcChannel.logEvent, { id: job.id, message });
   });
+  // 결과물을 만든 postfix를 기억한다. 나중에 postfix를 바꿔도 그 결과물을 다시 변환하지 않는다.
+  queue.on("status", (job) => {
+    if (job.state === "done" && job.outputPath) config.rememberPostfix(job.encodeOptions?.outputPostfix);
+  });
   queue.on("paused", (paused) => sendToWindow(mainWindow, IpcChannel.pausedEvent, paused));
   // 창보다 먼저 되살린다. 화면은 열리면서 이 목록을 받아 간다.
   queue.restore();

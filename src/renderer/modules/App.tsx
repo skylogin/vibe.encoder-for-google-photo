@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiJob } from "./types.js";
-import { summarizeSkipped, VIDEO_EXTENSIONS } from "../../common/inputFilter.js";
+import { describeSkipped, VIDEO_EXTENSIONS, type SkipReason } from "../../common/inputFilter.js";
 import { createQueuedJobs } from "./enqueue.js";
 import { mergeWithMainJobs } from "./jobList.js";
 import { isClearable } from "./jobText.js";
@@ -25,7 +25,15 @@ import { MetadataLayer } from "./components/MetadataLayer.js";
 import { MetadataDiffLayer } from "./components/MetadataDiffLayer.js";
 import { LogLayer } from "./components/LogLayer.js";
 
-const NO_FILES: { paths: string[]; sizes: Record<string, number> } = { paths: [], sizes: {} };
+/** 뺐지만 사용자가 원하면 다시 넣을 수 있는 영상. */
+interface Reusable {
+  /** 결과물이 옆에 있는 원본. */
+  converted: string[];
+  /** 예전 postfix로 만든 결과물로 보이는 영상. */
+  oldOutputs: string[];
+  sizes: Record<string, number>;
+}
+const NOTHING_REUSABLE: Reusable = { converted: [], oldOutputs: [], sizes: {} };
 
 export const App = () => {
   const [jobs, setJobs] = useState<UiJob[]>([]);
@@ -65,8 +73,7 @@ export const App = () => {
   }, [optionsOpen, logViewerJobId, metaTarget, diffJobId]);
 
   const [inputNotice, setInputNotice] = useState<string | null>(null);
-  /** 결과물이 있어서 뺀 원본. 사용자가 원하면 다시 넣는다. */
-  const [converted, setConverted] = useState(NO_FILES);
+  const [reusable, setReusable] = useState(NOTHING_REUSABLE);
 
   /** main에 작업 추가를 요청한다. main이 거부하면 화면에 실패로 표시한다. */
   const requestAdd = useCallback((job: UiJob) => {
@@ -107,13 +114,12 @@ export const App = () => {
       accepted = [...(resolved?.files ?? absolute), ...unresolved];
       const skipped = resolved?.skipped ?? [];
       sizes = resolved?.sizes ?? {};
-      setConverted({
-        paths: skipped.filter((s) => s.reason === "converted").map((s) => s.path),
-        sizes
-      });
+      const pathsOf = (reason: SkipReason) =>
+        skipped.filter((s) => s.reason === reason).map((s) => s.path);
+      setReusable({ converted: pathsOf("converted"), oldOutputs: pathsOf("old-output"), sizes });
       setInputNotice(
         skipped.length
-          ? `${skipped.length}개는 넣지 않았습니다: ${summarizeSkipped(skipped)}`
+          ? describeSkipped(skipped)
           : accepted.length === 0
             ? "넣을 영상 파일이 없습니다."
             : null
@@ -123,15 +129,17 @@ export const App = () => {
       console.warn("[input] resolveInputs 실패", error);
       accepted = paths;
       setInputNotice(null);
-      setConverted(NO_FILES);
+      setReusable(NOTHING_REUSABLE);
     }
     enqueue(createQueuedJobs(accepted, options, sizes));
   };
 
-  const convertAgain = () => {
-    enqueue(createQueuedJobs(converted.paths, options, converted.sizes));
-    setConverted(NO_FILES);
-    setInputNotice(null);
+  /** 뺀 영상 중 한 종류를 넣는다. 다른 종류가 남아 있으면 안내를 그대로 둔다. */
+  const addReusable = (kind: "converted" | "oldOutputs") => {
+    enqueue(createQueuedJobs(reusable[kind], options, reusable.sizes));
+    const rest = { ...reusable, [kind]: [] };
+    setReusable(rest);
+    if (rest.converted.length + rest.oldOutputs.length === 0) setInputNotice(null);
   };
 
   const onAttachClick = () => {
@@ -171,7 +179,7 @@ export const App = () => {
   const revealJob = useCallback(async (id: string) => {
     const found = await window.encoderApi?.revealJob(id);
     if (found !== false) return;
-    setConverted(NO_FILES);
+    setReusable(NOTHING_REUSABLE);
     setInputNotice("파일을 찾을 수 없습니다. 옮겼거나 지웠을 수 있습니다.");
   }, []);
 
@@ -231,14 +239,24 @@ export const App = () => {
           {inputNotice && (
             <p className="text-xs text-amber-300" role="status">
               {inputNotice}
-              {converted.paths.length > 0 && (
+              {reusable.converted.length > 0 && (
                 <button
                   type="button"
                   className="ml-2 underline underline-offset-2 hover:text-amber-200"
                   title="지금 옵션으로 새 결과물을 만듭니다. 이미 있는 결과물은 그대로 둡니다"
-                  onClick={convertAgain}
+                  onClick={() => addReusable("converted")}
                 >
-                  변환한 원본 {converted.paths.length}개 다시 변환
+                  변환한 원본 {reusable.converted.length}개 다시 변환
+                </button>
+              )}
+              {reusable.oldOutputs.length > 0 && (
+                <button
+                  type="button"
+                  className="ml-2 underline underline-offset-2 hover:text-amber-200"
+                  title="이름만 비슷한 원본이면 넣으세요. 결과물을 다시 변환하면 화질이 떨어집니다"
+                  onClick={() => addReusable("oldOutputs")}
+                >
+                  예전 결과물로 보이는 {reusable.oldOutputs.length}개도 변환
                 </button>
               )}
             </p>

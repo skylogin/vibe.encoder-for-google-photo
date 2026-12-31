@@ -61,6 +61,30 @@ describe("ConfigManager", () => {
     expect(JSON.parse(fs.readFileSync(file, "utf8")).presets).toEqual([1]);
   });
 
+  it("결과물을 만든 postfix를 기억하고, 옵션만 바꾼 값은 기억하지 않는다", () => {
+    const dir = tmpDir();
+    const config = new ConfigManager(dir);
+    expect(config.getUsedPostfixes()).toEqual(["_ffp"]);
+    config.setEncodeOptions({ ...DEFAULT_ENCODE_OPTIONS, outputPostfix: "_new" });
+    expect(config.getUsedPostfixes()).toEqual(["_ffp"]);
+    config.rememberPostfix("_new");
+    config.rememberPostfix("");
+    config.rememberPostfix(undefined);
+    expect(new ConfigManager(dir).getUsedPostfixes()).toEqual(["_new", "_ffp"]);
+    config.rememberPostfix("_ffp");
+    expect(new ConfigManager(dir).getUsedPostfixes()).toEqual(["_ffp", "_new"]);
+  });
+
+  it("기억한 postfix가 없는 설정 파일이면 그때 쓰던 postfix와 기본값을 쓴다", () => {
+    const dir = tmpDir();
+    const file = path.join(dir, "config.json");
+    const encodeOptions = { ...DEFAULT_ENCODE_OPTIONS, outputPostfix: "_new_fp" };
+    fs.writeFileSync(file, JSON.stringify({ encodeOptions }));
+    expect(new ConfigManager(dir).getUsedPostfixes()).toEqual(["_new_fp", "_ffp"]);
+    fs.writeFileSync(file, JSON.stringify({ encodeOptions, usedPostfixes: ["_a/", 3, "", "_a"] }));
+    expect(new ConfigManager(dir).getUsedPostfixes()).toEqual(["_a"]);
+  });
+
   it("깨진 파일은 덮어쓰지 않고 기본값을 쓴다", () => {
     const dir = tmpDir();
     const file = path.join(dir, "config.json");

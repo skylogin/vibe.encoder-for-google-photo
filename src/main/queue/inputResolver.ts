@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { classifyInput, type ResolvedInputs } from "../../common/inputFilter.js";
+import { classifyInput, MAX_INPUT_FILES, type ResolvedInputs } from "../../common/inputFilter.js";
 import { buildOutputPath } from "../../common/outputPath.js";
 
 export interface ResolveInputOptions {
   postfix: string;
+  /** 예전에 결과물을 만든 postfix. 이 이름으로 끝나는 영상도 결과물로 본다. */
+  usedPostfixes?: readonly string[];
   /** 폴더를 몇 단계까지 들어갈지. */
   maxDepth?: number;
-  /** 너무 큰 폴더를 넣었을 때 멈추는 파일 수. */
+  /** 한 번에 넣는 영상 수. 넘은 영상은 over-limit으로 돌려준다. */
   maxFiles?: number;
   /** 지금 목록에서 기다리거나 인코딩하는 파일인지 본다. */
   isQueued?: (filePath: string) => boolean;
@@ -26,16 +28,22 @@ const hasOutput = async (filePath: string, postfix: string): Promise<boolean> =>
  * 2. 파일마다 classifyInput으로 넣을지 본다.
  * 3. 이미 목록에 있거나 결과물이 옆에 있는 원본은 뺀다. 몇 시간 걸리는 인코딩을 두 번 하지 않는다.
  * 4. 같은 파일이 두 번 나오면 한 번만 본다.
+ * 5. maxFiles를 넘으면 넣지 않고 세기만 한다. 말없이 빼면 사용자가 모두 들어간 줄 안다.
  */
 export const resolveInputs = async (
   inputs: string[],
-  { postfix, maxDepth = 3, maxFiles = 2000, isQueued = () => false }: ResolveInputOptions
+  {
+    postfix,
+    usedPostfixes = [],
+    maxDepth = 3,
+    maxFiles = MAX_INPUT_FILES,
+    isQueued = () => false
+  }: ResolveInputOptions
 ): Promise<ResolvedInputs> => {
   const result: ResolvedInputs = { files: [], skipped: [], sizes: {} };
   const seen = new Set<string>();
 
   const visit = async (filePath: string, depth: number): Promise<void> => {
-    if (result.files.length >= maxFiles) return;
     let stat: fs.Stats;
     try {
       stat = await fs.promises.stat(filePath);
@@ -58,22 +66,28 @@ export const resolveInputs = async (
       return;
     }
     if (!stat.isFile()) return;
-    const reason = classifyInput(filePath, postfix);
+    if (seen.has(filePath)) return;
+    seen.add(filePath);
+    const reason = classifyInput(filePath, postfix, usedPostfixes);
     if (reason) {
+      if (reason === "old-output") result.sizes[filePath] = stat.size;
       result.skipped.push({ path: filePath, reason });
       return;
     }
-    if (seen.has(filePath)) return;
-    seen.add(filePath);
     if (isQueued(filePath)) {
       result.skipped.push({ path: filePath, reason: "in-queue" });
       return;
     }
-    result.sizes[filePath] = stat.size;
     if (await hasOutput(filePath, postfix)) {
+      result.sizes[filePath] = stat.size;
       result.skipped.push({ path: filePath, reason: "converted" });
       return;
     }
+    if (result.files.length >= maxFiles) {
+      result.skipped.push({ path: filePath, reason: "over-limit" });
+      return;
+    }
+    result.sizes[filePath] = stat.size;
     result.files.push(filePath);
   };
 
