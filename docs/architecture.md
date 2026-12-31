@@ -24,6 +24,7 @@ Main (Electron)
 1) Renderer가 파일을 큐에 추가하면 Main이 출력 경로(postfix 유지) 계산 후 `queued`로 적재.
 2) 스케줄러가 자동으로 다음 `queued`를 `running`으로 승격. canceling이면 중단 후 `canceled`.
 3) ffmpeg 실행 중 progress/ETA/log 이벤트를 IPC로 push, 로그는 파일에도 append.
+   - 쓴 크기가 원본의 95%(`src/common/sizeLimit.ts`)를 넘으면 ffmpeg를 멈춘다. 임시 파일을 지우고 원본을 유지한 채 `done`으로 끝낸다(`result.kind = "kept-original"`).
 4) ffmpeg 성공 시 `postprocess` → exiftool 메타 전체 복사 + 촬영일로 파일시각 덮어쓰기 → `verifying`.
 5) 검증 완료 시 `done`, 오류 시 `failed`. Renderer는 상태/로그/메타 팝업으로 표시·비교.
 

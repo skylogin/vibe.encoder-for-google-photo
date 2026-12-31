@@ -1,6 +1,7 @@
 import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
+import { isKeptOriginal, KEPT_ORIGINAL_MESSAGE } from "../../../common/sizeLimit.js";
 import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
 
 const stateColor: Record<string, string> = {
@@ -113,6 +114,7 @@ const QueueRow = memo(function QueueRow({
       ? undefined
       : job.progress?.etaMs;
   const stateStyle = stateColor[job.state] ?? "text-slate-200 bg-slate-800 border-slate-700";
+  const kept = isKeptOriginal(job);
   return (
     <div
       className="px-5 py-4 text-sm"
@@ -128,12 +130,17 @@ const QueueRow = memo(function QueueRow({
               {job.displayName}
             </span>
             <span className={`text-[11px] px-2 py-0.5 rounded-full border ${stateStyle}`}>
-              {job.state}
+              {kept ? "원본 유지" : job.state}
             </span>
           </div>
           <div className="text-xs text-slate-500 truncate max-w-[420px]">
             {job.inputPath}
           </div>
+          {kept && (
+            <div className="text-xs text-slate-400 truncate max-w-[420px]" title={KEPT_ORIGINAL_MESSAGE}>
+              {KEPT_ORIGINAL_MESSAGE}
+            </div>
+          )}
           {job.warnings?.map((warning) => (
             <div key={warning} className="text-xs text-amber-300 truncate max-w-[420px]" title={warning}>
               주의: {warning}
@@ -190,6 +197,7 @@ const renderActions = (
   );
   const resultMetaBtn =
     handlers.onShowMetadata &&
+    !isKeptOriginal(job) &&
     (job.state === "done" || job.state === "failed") && (
       <IconButton
         key="metaOut"
@@ -235,6 +243,7 @@ const renderActions = (
   );
   const compareBtn =
     handlers.onCompare &&
+    !isKeptOriginal(job) &&
     (job.state === "done" || job.state === "failed") ? (
       <IconButton
         key="compare"

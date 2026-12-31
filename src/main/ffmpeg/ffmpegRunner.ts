@@ -21,7 +21,12 @@ export interface RunOptions {
   outputPath?: string;
   color?: ColorInfo;
   streams?: StreamSelection;
+  /** 쓴 크기가 이 값(byte)을 넘으면 인코딩을 멈춘다. */
+  maxBytes?: number;
 }
+
+/** size-limit: 쓴 크기가 maxBytes를 넘어 멈췄다. 출력 파일은 덜 쓰인 상태다. */
+export type RunOutcome = "completed" | "size-limit";
 
 /** 실패 메시지에 넣을 stderr 마지막 줄 수. */
 const STDERR_TAIL_LINES = 20;
@@ -50,7 +55,7 @@ export class FfmpegRunner {
     onProgress: (progress: ProgressSnapshot) => void,
     onLog?: (message: string) => void,
     runOptions: RunOptions = {}
-  ) {
+  ): Promise<RunOutcome> {
     const args = buildFfmpegArgs(
       job,
       { crf: this.defaultCrf, preset: this.defaultPreset },
@@ -88,9 +93,21 @@ export class FfmpegRunner {
       onLog?.(`[stderr] ${trimmed}`);
     };
 
+    // 쓴 크기는 줄어들지 않는다. 한 번 넘으면 끝까지 인코딩해도 결과는 같다.
+    // ffmpeg의 -fs는 쓰지 않는다. 중간에서 자른 파일을 성공(종료 코드 0)으로 끝낸다.
+    const { maxBytes } = runOptions;
+    let overLimit = false;
+    const handleProgress = (progress: ProgressSnapshot) => {
+      onProgress(progress);
+      if (overLimit || maxBytes === undefined || (progress.sizeBytes ?? 0) <= maxBytes) return;
+      overLimit = true;
+      onLog?.(`[size] 쓴 크기(${progress.sizeBytes})가 한도(${maxBytes})를 넘어 인코딩을 멈춘다`);
+      this.stop(job.id);
+    };
+
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
-      progressParser.push(chunk).forEach(onProgress);
+      progressParser.push(chunk).forEach(handleProgress);
     });
 
     child.stderr?.setEncoding("utf8");
@@ -99,15 +116,17 @@ export class FfmpegRunner {
     });
 
     const [code] = (await once(child, "close")) as [number | null, NodeJS.Signals | null];
-    progressParser.flush().forEach(onProgress);
+    progressParser.flush().forEach(handleProgress);
     stderrLines.flush().forEach(handleStderrLine);
     this.running.delete(job.id);
+    if (overLimit) return "size-limit";
     if (code !== 0) {
       const tail = stderrTail.toArray().slice(-5).join("\n");
       onLog?.(`[exit ${code}] ${tail}`);
       throw new Error(`ffmpeg exited with code ${code}. stderr tail: ${tail}`);
     }
     onLog?.("[done] ffmpeg completed");
+    return "completed";
   }
 
   /**

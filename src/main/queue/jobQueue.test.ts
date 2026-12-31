@@ -15,6 +15,8 @@ let binDir: string;
 let workDir: string;
 let logsDir: string;
 let callLog: string;
+/** 가짜 ffmpeg의 결과물(8바이트)보다 충분히 커서 원본 유지로 끝나지 않는 원본. */
+const ORIGINAL = "original".repeat(100);
 const originalPath = process.env.PATH;
 
 const writeScript = (name: string, body: string) => {
@@ -38,6 +40,11 @@ beforeAll(() => {
       `echo "ffmpeg $*" >> "${"$"}{CALL_LOG}"`,
       `for last; do :; done`,
       `echo encoded > "$last"`,
+      // FFMPEG_TOTAL_SIZE: 이만큼 썼다고 알린 뒤, 멈출 때까지 인코딩을 계속하는 것처럼 기다린다.
+      `if [ -n "${"$"}{FFMPEG_TOTAL_SIZE}" ]; then`,
+      `  printf 'total_size=%s\\nout_time=00:00:01.000000\\nprogress=continue\\n' "${"$"}{FFMPEG_TOTAL_SIZE}"`,
+      `  exec sleep 30`,
+      `fi`,
       `printf 'out_time=00:00:01.000000\\nprogress=continue\\nout_time=00:00:02.000000\\nprogress=end\\n'`,
       // FFMPEG_SLEEP: 인코딩이 오래 걸리는 것처럼 기다린다. FFMPEG_IGNORE_TERM이면 SIGTERM을 무시한다.
       `if [ -n "${"$"}{FFMPEG_IGNORE_TERM}" ]; then trap '' TERM; fi`,
@@ -64,6 +71,8 @@ beforeAll(() => {
       `if [ -n "${"$"}{EXIF_SLEEP}" ]; then sleep "${"$"}{EXIF_SLEEP}" >/dev/null 2>&1 & wait $!; fi`,
       `if [ -n "${"$"}{EXIF_FAIL}" ]; then echo "Error: broken" >&2; exit 1; fi`,
       `rm -f "$tmp"`,
+      // EXIF_GROW: 메타를 복사하면서 결과물이 커진다.
+      `if [ -n "${"$"}{EXIF_GROW}" ]; then printf '%*s' "${"$"}{EXIF_GROW}" '' >> "$last"; fi`,
       `touch -t 202601021200 "$last"`
     ].join("\n")
   );
@@ -86,6 +95,8 @@ beforeEach(() => {
   delete process.env.EXIF_NOOP;
   delete process.env.FFMPEG_SLEEP;
   delete process.env.FFMPEG_IGNORE_TERM;
+  delete process.env.FFMPEG_TOTAL_SIZE;
+  delete process.env.EXIF_GROW;
   delete process.env.FFPROBE_JSON;
 });
 
@@ -132,7 +143,7 @@ describe("JobQueue 파일 안전", () => {
   it("이미 있는 출력 파일을 덮어쓰지 않고 새 이름으로 저장한다", async () => {
     const input = path.join(workDir, "IMG_1.MOV");
     const existing = path.join(workDir, "IMG_1_ffp.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     fs.writeFileSync(existing, "keep me");
 
     const queue = newQueue();
@@ -150,7 +161,7 @@ describe("JobQueue 파일 안전", () => {
 
   it("postfix가 비어도 원본을 지우거나 덮어쓰지 않는다", async () => {
     const input = path.join(workDir, "IMG_2.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
 
     const queue = newQueue();
     const partial = makeJob(input, "");
@@ -159,14 +170,14 @@ describe("JobQueue 파일 안전", () => {
     const job = await done;
 
     expect(job.state).toBe("done");
-    expect(fs.readFileSync(input, "utf8")).toBe("original");
+    expect(fs.readFileSync(input, "utf8")).toBe(ORIGINAL);
     expect(job.outputPath).not.toBe(input);
   });
 
   it("대기 작업을 취소해도 같은 이름의 기존 파일을 지우지 않는다", () => {
     const input = path.join(workDir, "IMG_3.MOV");
     const existing = path.join(workDir, "IMG_3_ffp.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     fs.writeFileSync(existing, "keep me");
 
     const queue = newQueue();
@@ -180,7 +191,7 @@ describe("JobQueue 파일 안전", () => {
 
   it("원본의 HLG 색 정보를 넘기고 exiftool은 한 번만 실행한다", async () => {
     const input = path.join(workDir, "IMG_4.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
 
     const queue = newQueue();
     const partial = makeJob(input, "_ffp");
@@ -212,7 +223,7 @@ describe("JobQueue 취소·확인·전원", () => {
   it("후처리(exiftool) 중에 취소하면 exiftool을 멈추고 결과물을 남기지 않는다", async () => {
     process.env.EXIF_SLEEP = "5";
     const input = path.join(workDir, "IMG_5.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
 
     const queue = newQueue();
     const partial = makeJob(input, "_ffp");
@@ -227,12 +238,12 @@ describe("JobQueue 취소·확인·전원", () => {
     expect(job.state).toBe("canceled");
     expect(Date.now() - started).toBeLessThan(4000);
     expect(fs.readdirSync(workDir)).toEqual(["IMG_5.MOV"]);
-    expect(fs.readFileSync(input, "utf8")).toBe("original");
+    expect(fs.readFileSync(input, "utf8")).toBe(ORIGINAL);
   });
 
   it("주요 메타가 빠지면 경고를 남기고 결과물은 유지한다", async () => {
     const input = path.join(workDir, "IMG_6.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const temp = path.join(workDir, "IMG_6_ffp.encoding.MOV");
     process.env.EXIF_JSON = JSON.stringify([
       { SourceFile: input, CreateDate: "2026:01:01 10:00:00", GPSLatitude: "37 deg" },
@@ -256,7 +267,7 @@ describe("JobQueue 취소·확인·전원", () => {
 
   it("작업하는 동안만 잠자기 방지를 켠다", async () => {
     const input = path.join(workDir, "IMG_7.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const power = { acquire: vi.fn(), release: vi.fn() };
 
     const queue = newQueue(power);
@@ -271,7 +282,7 @@ describe("JobQueue 취소·확인·전원", () => {
 
   it("로그는 지정한 폴더에 쓴다", async () => {
     const input = path.join(workDir, "IMG_8.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const queue = newQueue();
     const partial = makeJob(input, "_ffp");
     const done = waitForFinal(queue, partial.id!);
@@ -292,8 +303,8 @@ describe("JobQueue 일시정지·동시 실행·종료", () => {
   it("일시정지는 진행 중 작업이 끝나도 풀리지 않는다", async () => {
     const a = path.join(workDir, "A.MOV");
     const b = path.join(workDir, "B.MOV");
-    fs.writeFileSync(a, "a");
-    fs.writeFileSync(b, "b");
+    fs.writeFileSync(a, ORIGINAL);
+    fs.writeFileSync(b, ORIGINAL);
     const queue = newQueue();
     const first = makeJob(a, "_ffp");
     const second = makeJob(b, "_ffp");
@@ -318,7 +329,7 @@ describe("JobQueue 일시정지·동시 실행·종료", () => {
     queue.setMaxConcurrency(2);
     const jobs = ["C.MOV", "D.MOV"].map((name) => {
       const input = path.join(workDir, name);
-      fs.writeFileSync(input, name);
+      fs.writeFileSync(input, ORIGINAL);
       return makeJob(input, "_ffp");
     });
     const running = jobs.map((j) => waitForState(queue, j.id!, "running"));
@@ -332,7 +343,7 @@ describe("JobQueue 일시정지·동시 실행·종료", () => {
   it("종료하면 인코딩을 멈추고 임시 파일을 지운다", async () => {
     process.env.FFMPEG_SLEEP = "30";
     const input = path.join(workDir, "E.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const queue = newQueue();
     const partial = makeJob(input, "_ffp");
     const running = waitForState(queue, partial.id!, "running");
@@ -354,7 +365,7 @@ describe("JobQueue 일시정지·동시 실행·종료", () => {
     process.env.FFMPEG_IGNORE_TERM = "1";
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const input = path.join(workDir, "F.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const queue = newQueue(undefined, 300);
     const partial = makeJob(input, "_ffp");
     const running = waitForState(queue, partial.id!, "running");
@@ -382,7 +393,7 @@ describe("JobQueue 스트림·크기", () => {
       ]
     });
     const input = path.join(workDir, "G.MOV");
-    fs.writeFileSync(input, "original");
+    fs.writeFileSync(input, ORIGINAL);
     const queue = newQueue();
     const partial = makeJob(input, "_ffp");
     const logs: string[] = [];
@@ -399,23 +410,103 @@ describe("JobQueue 스트림·크기", () => {
     expect(logs.some((l) => l.includes("[streams] 제외: #2 audio apac"))).toBe(true);
   });
 
-  it("결과물이 원본보다 크면 경고를 남기고, 작으면 남기지 않는다", async () => {
-    const big = path.join(workDir, "H.MOV");
-    const small = path.join(workDir, "I.MOV");
-    fs.writeFileSync(big, "x".repeat(1000));
-    fs.writeFileSync(small, "x");
+  it("결과물이 원본보다 작으면 새 파일을 남기고 크기를 기록한다", async () => {
+    const input = path.join(workDir, "H.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const job = await runOne(newQueue(), input);
+    expect(job.state).toBe("done");
+    expect(job.warnings ?? []).toEqual([]);
+    expect(job.result).toEqual({ kind: "encoded", inputBytes: 800, outputBytes: 8 });
+    expect(fs.existsSync(job.outputPath)).toBe(true);
+  });
+
+  it("결과물이 원본의 95%보다 크면 메타 복사 없이 원본을 유지한다", async () => {
+    // 결과물은 8바이트다. 원본이 8바이트면 한도는 7바이트다.
+    const input = path.join(workDir, "I.MOV");
+    fs.writeFileSync(input, "original");
     const queue = newQueue();
-    const a = makeJob(big, "_ffp");
-    const b = makeJob(small, "_ffp");
-    const doneA = waitForFinal(queue, a.id!);
-    const doneB = waitForFinal(queue, b.id!);
-    queue.enqueue(a);
-    queue.enqueue(b);
-    expect((await doneA).warnings ?? []).toEqual([]);
-    const jobB = await doneB;
-    expect(jobB.state).toBe("done");
-    expect(jobB.warnings?.[0]).toContain("원본");
-    expect(fs.existsSync(jobB.outputPath)).toBe(true);
+    const logs: string[] = [];
+    queue.on("log", (_job, message) => logs.push(message));
+    const job = await runOne(queue, input);
+
+    expect(job.state).toBe("done");
+    expect(job.result).toEqual({ kind: "kept-original", inputBytes: 8 });
+    expect(job.outputPath).toBe("");
+    expect(job.progress?.percent).toBe(100);
+    expect(fs.readdirSync(workDir)).toEqual(["I.MOV"]);
+    expect(fs.readFileSync(input, "utf8")).toBe("original");
+    expect(fs.readFileSync(callLog, "utf8")).not.toContain("-TagsFromFile");
+    expect(logs.some((l) => l.includes("[size] 원본 유지"))).toBe(true);
+  });
+
+  it("인코딩 중에 한도를 넘으면 멈추고 다음 작업으로 넘어간다", async () => {
+    process.env.FFMPEG_TOTAL_SIZE = "761";
+    const input = path.join(workDir, "Q.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const queue = newQueue();
+    const started = Date.now();
+    const job = await runOne(queue, input);
+
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(job.state).toBe("done");
+    expect(job.error).toBeUndefined();
+    expect(job.result?.kind).toBe("kept-original");
+    expect(fs.readdirSync(workDir)).toEqual(["Q.MOV"]);
+
+    delete process.env.FFMPEG_TOTAL_SIZE;
+    const next = path.join(workDir, "R.MOV");
+    fs.writeFileSync(next, ORIGINAL);
+    expect((await runOne(queue, next)).result?.kind).toBe("encoded");
+  });
+
+  it("쓴 크기가 한도와 같으면 멈추지 않는다", async () => {
+    process.env.FFMPEG_TOTAL_SIZE = "760";
+    const input = path.join(workDir, "S.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const queue = newQueue();
+    const partial = makeJob(input, "_ffp");
+    const done = waitForFinal(queue, partial.id!);
+    const progressed = new Promise<void>((resolve) => {
+      queue.on("progress", (_job, progress) => {
+        if (progress.sizeBytes === 760) resolve();
+      });
+    });
+    queue.enqueue(partial);
+    await progressed;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(queue.hasActiveJobs()).toBe(true);
+
+    // 한도와 상관없이 사용자가 취소하면 취소로 끝난다.
+    queue.cancel(partial.id!);
+    const job = await done;
+    expect(job.state).toBe("canceled");
+    expect(job.result).toBeUndefined();
+    expect(fs.readdirSync(workDir)).toEqual(["S.MOV"]);
+  });
+
+  it("한도를 넘어 멈추는 중에 취소하면 취소로 끝난다", async () => {
+    process.env.FFMPEG_TOTAL_SIZE = "5000";
+    const input = path.join(workDir, "T.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const queue = newQueue();
+    queue.on("log", (job, message) => {
+      if (message.includes("한도")) queue.cancel(job.id);
+    });
+    const job = await runOne(queue, input);
+    expect(job.state).toBe("canceled");
+    expect(job.result).toBeUndefined();
+    expect(fs.readdirSync(workDir)).toEqual(["T.MOV"]);
+  });
+
+  it("메타를 복사한 뒤 한도를 넘어도 원본을 유지한다", async () => {
+    process.env.EXIF_GROW = "800";
+    const input = path.join(workDir, "U.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const job = await runOne(newQueue(), input);
+    expect(job.state).toBe("done");
+    expect(job.result?.kind).toBe("kept-original");
+    expect(job.warnings ?? []).toEqual([]);
+    expect(fs.readdirSync(workDir)).toEqual(["U.MOV"]);
   });
 });
 
@@ -430,7 +521,7 @@ const runOne = async (queue: JobQueue, input: string) => {
 describe("JobQueue 인코딩 결과 지키기", () => {
   const writeInput = (name: string) => {
     const input = path.join(workDir, name);
-    // 결과물 크기 경고가 끼지 않게 원본을 크게 만든다.
+    // 원본 유지로 끝나지 않게 원본을 크게 만든다.
     fs.writeFileSync(input, "x".repeat(1000));
     return input;
   };
