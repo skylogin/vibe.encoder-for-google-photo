@@ -2,6 +2,7 @@ import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
 import { isKeptOriginal } from "../../../common/sizeLimit.js";
+import { savingTextOf, totalSavingText } from "../../../common/savings.js";
 import { pausedTextOf, planTextOf } from "../jobText.js";
 import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks, Pause, Play, RotateCcw } from "lucide-react";
 
@@ -44,6 +45,7 @@ export const QueueList = ({
   );
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
   const statusLabel = hasActive ? "진행중" : paused ? "일시정지" : allDone ? "완료" : "대기중";
+  const totalSaving = totalSavingText(jobs);
   // 대기 순서는 목록 전체에서 한 번만 계산한다.
   // 진행률만 바뀌면 같은 배열을 유지해 행이 다시 그려지지 않게 한다.
   const queuedKey = jobs
@@ -66,6 +68,7 @@ export const QueueList = ({
           </span>
         </div>
         <div className="flex items-center gap-3">
+          {totalSaving && <span className="text-xs text-emerald-300">{totalSaving}</span>}
           <span className="text-xs text-slate-400">{jobs.length} files</span>
           <button
             type="button"
@@ -145,6 +148,7 @@ const QueueRow = memo(function QueueRow({
   const stateStyle = stateColor[job.state] ?? "text-slate-200 bg-slate-800 border-slate-700";
   const kept = isKeptOriginal(job);
   const planText = planTextOf(job);
+  const savingText = savingTextOf(job);
   return (
     <div
       className="px-5 py-4 text-sm"
@@ -171,6 +175,7 @@ const QueueRow = memo(function QueueRow({
               {planText}
             </div>
           )}
+          {savingText && <div className="text-xs text-emerald-300">{savingText}</div>}
           {job.state === "failed" && job.error && (
             <div className="text-xs text-rose-300 truncate max-w-[420px]" title={job.error}>
               {job.error}
