@@ -17,6 +17,8 @@
     "outputPostfix": "_ffp",
     "runCaffeinate": true,
     "encoder": "libx265",
-    "vtQuality": 65
+    "vtQuality": 65,
+    "mode": "auto",
+    "minSavingPercent": 20
   }
 }

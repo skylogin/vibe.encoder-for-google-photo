@@ -17,7 +17,9 @@ describe("sanitizeEncodeOptions", () => {
       encoder: "h264",
       vtQuality: 0,
       x265Params: "crf=1 -y /tmp/x",
-      tagHvc1: "yes"
+      tagHvc1: "yes",
+      mode: "fast",
+      minSavingPercent: 99
     });
     expect(o.crf).toBe(DEFAULT_ENCODE_OPTIONS.crf);
     expect(o.threads).toBe(DEFAULT_ENCODE_OPTIONS.threads);
@@ -27,6 +29,8 @@ describe("sanitizeEncodeOptions", () => {
     expect(o.vtQuality).toBe(DEFAULT_ENCODE_OPTIONS.vtQuality);
     expect(o.x265Params).toBe(DEFAULT_ENCODE_OPTIONS.x265Params);
     expect(o.tagHvc1).toBe(true);
+    expect(o.mode).toBe("auto");
+    expect(o.minSavingPercent).toBe(20);
   });
 
   it("올바른 값은 그대로 둔다", () => {

@@ -1,7 +1,13 @@
 import path from "node:path";
 import type { AddJobRequest } from "../../common/ipc.js";
-import type { EncodeOptions, VideoEncoder } from "../../common/types.js";
-import { DEFAULT_ENCODE_OPTIONS, DEFAULT_VT_QUALITY, X265_PRESETS } from "../../common/defaults.js";
+import type { EncodeMode, EncodeOptions, VideoEncoder } from "../../common/types.js";
+import {
+  DEFAULT_ENCODE_OPTIONS,
+  DEFAULT_MIN_SAVING_PERCENT,
+  DEFAULT_VT_QUALITY,
+  MIN_SAVING_RANGE,
+  X265_PRESETS
+} from "../../common/defaults.js";
 import { sanitizePostfix } from "../../common/outputPath.js";
 
 /**
@@ -10,6 +16,7 @@ import { sanitizePostfix } from "../../common/outputPath.js";
  */
 
 const ENCODERS: readonly VideoEncoder[] = ["libx265", "hevc_videotoolbox"];
+const MODES: readonly EncodeMode[] = ["auto", "manual"];
 /** x265-params는 key=value를 :로 이은 형식이다. 다른 글자는 받지 않는다. */
 const X265_PARAMS_PATTERN = /^[A-Za-z0-9_.=:+-]{0,512}$/;
 /** renderer는 crypto.randomUUID()로 id를 만든다. */
@@ -56,7 +63,15 @@ export const sanitizeEncodeOptions = (raw: unknown): EncodeOptions => {
     outputPostfix,
     runCaffeinate: bool(o.runCaffeinate, d.runCaffeinate),
     encoder,
-    vtQuality: intInRange(o.vtQuality, 1, 100, DEFAULT_VT_QUALITY)
+    vtQuality: intInRange(o.vtQuality, 1, 100, DEFAULT_VT_QUALITY),
+    // 예전 설정 파일에는 두 값이 없다. 기본값으로 채운다.
+    mode: MODES.includes(o.mode as EncodeMode) ? (o.mode as EncodeMode) : d.mode,
+    minSavingPercent: intInRange(
+      o.minSavingPercent,
+      MIN_SAVING_RANGE.min,
+      MIN_SAVING_RANGE.max,
+      DEFAULT_MIN_SAVING_PERCENT
+    )
   };
 };
 

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Job } from "../../common/types.js";
-import { buildColorArgs, buildFfmpegArgs, buildMapArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import {
+  buildColorArgs,
+  buildFfmpegArgs,
+  buildMapArgs,
+  buildSampleArgs,
+  buildSpawnCommand,
+  parseFrameSizes
+} from "./ffmpegArgs.js";
+import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 
 const baseJob = (overrides: Partial<Job> = {}): Job => ({
   id: "job-1",
@@ -169,5 +177,35 @@ describe("buildMapArgs", () => {
 
   it("스트림 정보가 없으면 데이터 스트림만 빼고 전부 담는다", () => {
     expect(buildMapArgs(undefined)).toEqual(["-map", "0", "-map", "-0:d"]);
+  });
+});
+
+describe("buildSampleArgs", () => {
+  it("구간만 인코딩하고 파일 대신 프레임 크기를 출력한다", () => {
+    const args = buildSampleArgs("/in/a.MOV", DEFAULT_ENCODE_OPTIONS, {
+      segment: { start: 5, length: 2 },
+      videoIndex: 1,
+      color: { transfer: "bt709" }
+    });
+    expect(args.join(" ")).toContain("-ss 5 -t 2 -i /in/a.MOV -map 0:1 -c:v libx265");
+    expect(valueAfter(args, "-color_trc")).toBe("bt709");
+    expect(valueAfter(args, "-x265-params")).toBe(DEFAULT_ENCODE_OPTIONS.x265Params);
+    expect(args.slice(-3)).toEqual(["-f", "framecrc", "pipe:1"]);
+  });
+
+  it("구간이 없으면 전체를 시험하고, VideoToolbox에는 x265 값을 넣지 않는다", () => {
+    const args = buildSampleArgs("/in/a.MOV", { ...DEFAULT_ENCODE_OPTIONS, encoder: "hevc_videotoolbox" }, {});
+    expect(args).not.toContain("-ss");
+    expect(args).not.toContain("-x265-params");
+    expect(valueAfter(args, "-map")).toBe("0:v:0");
+    expect(valueAfter(args, "-q:v")).toBe("65");
+  });
+});
+
+describe("parseFrameSizes", () => {
+  it("framecrc 줄에서 크기만 읽는다", () => {
+    const output = "#software: Lavf60\n#tb 0: 1/15360\n0,  -1024,  0,  512,  12345, 0xabc\n0,  -512,  512,  512,  67, 0xdef, F=0x0\n";
+    expect(parseFrameSizes(output)).toEqual([12345, 67]);
+    expect(parseFrameSizes("")).toEqual([]);
   });
 });

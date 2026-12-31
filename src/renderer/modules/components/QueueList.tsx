@@ -1,11 +1,13 @@
 import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
-import { isKeptOriginal, KEPT_ORIGINAL_MESSAGE } from "../../../common/sizeLimit.js";
+import { isKeptOriginal } from "../../../common/sizeLimit.js";
+import { planTextOf } from "../jobText.js";
 import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
 
 const stateColor: Record<string, string> = {
   queued: "text-amber-300 bg-amber-400/10 border-amber-500/30",
+  analyzing: "text-violet-300 bg-violet-400/10 border-violet-500/30",
   running: "text-emerald-300 bg-emerald-400/10 border-emerald-500/30",
   postprocess: "text-sky-300 bg-sky-400/10 border-sky-500/30",
   verifying: "text-blue-300 bg-blue-400/10 border-blue-500/30",
@@ -32,7 +34,7 @@ export const QueueList = ({
   onReorder?: (ids: string[]) => void;
 }) => {
   const hasActive = jobs.some((j) =>
-    ["running", "postprocess", "verifying", "canceling"].includes(j.state)
+    ["analyzing", "running", "postprocess", "verifying", "canceling"].includes(j.state)
   );
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
   const statusLabel = hasActive ? "진행중" : allDone ? "완료" : "대기중";
@@ -115,6 +117,7 @@ const QueueRow = memo(function QueueRow({
       : job.progress?.etaMs;
   const stateStyle = stateColor[job.state] ?? "text-slate-200 bg-slate-800 border-slate-700";
   const kept = isKeptOriginal(job);
+  const planText = planTextOf(job);
   return (
     <div
       className="px-5 py-4 text-sm"
@@ -136,9 +139,9 @@ const QueueRow = memo(function QueueRow({
           <div className="text-xs text-slate-500 truncate max-w-[420px]">
             {job.inputPath}
           </div>
-          {kept && (
-            <div className="text-xs text-slate-400 truncate max-w-[420px]" title={KEPT_ORIGINAL_MESSAGE}>
-              {KEPT_ORIGINAL_MESSAGE}
+          {planText && (
+            <div className="text-xs text-slate-400 truncate max-w-[420px]" title={planText}>
+              {planText}
             </div>
           )}
           {job.warnings?.map((warning) => (
@@ -269,7 +272,7 @@ const renderActions = (
         {deleteBtn}
       </>
     );
-  if (job.state === "running" || job.state === "postprocess" || job.state === "verifying")
+  if (["analyzing", "running", "postprocess", "verifying"].includes(job.state))
     return (
       <>
         {metaBtn}

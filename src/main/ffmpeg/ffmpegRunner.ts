@@ -1,10 +1,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import type { Job, ProgressSnapshot } from "../../common/types.js";
+import type { EncodeOptions, Job, ProgressSnapshot } from "../../common/types.js";
 import { LineSplitter, ProgressParser, RingBuffer } from "./progressParser.js";
-import { buildFfmpegArgs, buildSpawnCommand } from "./ffmpegArgs.js";
+import {
+  buildFfmpegArgs,
+  buildSampleArgs,
+  buildSpawnCommand,
+  parseFrameSizes
+} from "./ffmpegArgs.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { probeMedia, type ColorInfo, type MediaInfo, type StreamSelection } from "./mediaProbe.js";
+import type { SampleSegment } from "./sizePredictor.js";
 
 export interface FfmpegOptions {
   ffmpegPath?: string;
@@ -127,6 +133,44 @@ export class FfmpegRunner {
     }
     onLog?.("[done] ffmpeg completed");
     return "completed";
+  }
+
+  /**
+   * 영상 일부를 시험 인코딩하고 프레임 크기(byte) 목록을 돌려준다. 파일은 만들지 않는다.
+   * stop(jobId)으로 멈출 수 있다. 멈추면 오류를 던진다.
+   */
+  async sample(
+    jobId: string,
+    inputPath: string,
+    options: EncodeOptions,
+    extras: { segment?: SampleSegment; color?: ColorInfo; videoIndex?: number } = {}
+  ): Promise<number[]> {
+    const { command, commandArgs } = buildSpawnCommand(
+      this.ffmpegPath,
+      buildSampleArgs(inputPath, options, extras),
+      options.nice
+    );
+    console.log("[ffmpeg] sample", `${command} ${commandArgs.join(" ")}`);
+    const child = spawn(command, commandArgs, { stdio: ["ignore", "pipe", "pipe"] });
+    this.running.set(jobId, child);
+    let stdout = "";
+    const stderrLines = new LineSplitter();
+    const stderrTail = new RingBuffer<string>(STDERR_TAIL_LINES);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr
+      .setEncoding("utf8")
+      .on("data", (chunk: string) => stderrLines.push(chunk).forEach((line) => stderrTail.push(line)));
+    let code: number | null;
+    try {
+      [code] = (await once(child, "close")) as [number | null];
+    } finally {
+      if (this.running.get(jobId) === child) this.running.delete(jobId);
+    }
+    if (code !== 0) {
+      const tail = [...stderrTail.toArray(), ...stderrLines.flush()].slice(-3).join(" / ");
+      throw new Error(`ffmpeg 시험이 코드 ${code}로 끝났습니다. ${tail}`);
+    }
+    return parseFrameSizes(stdout);
   }
 
   /**

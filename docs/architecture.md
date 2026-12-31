@@ -12,6 +12,7 @@ Renderer (React/Tailwind)
     ▼
 Main (Electron)
   ├─ Queue Scheduler (auto-run, per-job cancel, reorder queued)
+  │    ├─ Encode Planner (ffprobe 분석 + 시험 인코딩으로 명령 선택)
   │    ├─ ffmpeg Runner (nice/threads/preset/crf/x265-params/tag hvc1)
   │    │     └─ progress parser + ETA (ffprobe duration + speed)
   │    └─ Postprocess: exiftool copy + timestamp copy + verify/diff
@@ -22,7 +23,8 @@ Main (Electron)
 
 ### Data path (현재 구현)
 1) Renderer가 파일을 큐에 추가하면 Main이 출력 경로(postfix 유지) 계산 후 `queued`로 적재.
-2) 스케줄러가 자동으로 다음 `queued`를 `running`으로 승격. canceling이면 중단 후 `canceled`.
+2) 스케줄러가 자동으로 다음 `queued`를 `analyzing`으로 승격. canceling이면 중단 후 `canceled`.
+   - 명령을 고르면 `running`이 된다. 맞는 명령이 없으면 인코딩하지 않고 원본을 유지한 채 `done`으로 끝낸다. 규칙은 아래 "명령 자동 선택"에 있다.
 3) ffmpeg 실행 중 progress/ETA/log 이벤트를 IPC로 push, 로그는 파일에도 append.
    - 쓴 크기가 원본의 95%(`src/common/sizeLimit.ts`)를 넘으면 ffmpeg를 멈춘다. 임시 파일을 지우고 원본을 유지한 채 `done`으로 끝낸다(`result.kind = "kept-original"`).
 4) ffmpeg 성공 시 `postprocess` → exiftool 메타 전체 복사 + 촬영일로 파일시각 덮어쓰기 → `verifying`.
@@ -36,7 +38,7 @@ Main (Electron)
 ## Folder layout (현행)
 - `src/common`: 공유 타입 (`Job`, `ProgressSnapshot` 등)
 - `src/main`: Electron main, IPC, queue 스케줄러, ffmpeg/exiftool 래퍼, config manager
-- `src/main/ffmpeg`: runner, progress parser, ETA 계산, ffprobe duration 추출
+- `src/main/ffmpeg`: runner, progress parser, ETA 계산, ffprobe 분석, 명령 자동 선택
 - `src/main/exif`: 메타 복사/타임스탬프 덮기/검증
 - `src/main/config`: JSON 설정
 - `src/renderer`: React UI, DropZone/QueueList/OptionsLayer/Metadata/Logs 등
@@ -46,11 +48,25 @@ Main (Electron)
 - `docs`: 아키텍처/상태 정의
 
 ## Queue / job states (현행)
-- 메인 플로우: `queued → running → postprocess → verifying → done`
+- 메인 플로우: `queued → analyzing → running → postprocess → verifying → done`
 - 실패: 어떤 단계든 `failed`
-- 취소: `queued/running/postprocess/verifying → canceling → canceled`
-- 자동 진행: 완료/실패/취소 후 다음 `queued`를 즉시 `running` (사용자 시작 버튼 없음)
+- 취소: `queued/analyzing/running/postprocess/verifying → canceling → canceled`
+- 자동 진행: 완료/실패/취소 후 다음 `queued`를 즉시 시작 (사용자 시작 버튼 없음)
 - 진행 중 ETA: ffprobe duration과 ffmpeg speed로 계산, 완료/취소 시 ETA 0/숨김
+
+## 명령 자동 선택 (`encodeOptions.mode = "auto"`)
+판단은 순수 함수로 두고, ffmpeg 실행은 밖에서 넣는다. 그래서 ffmpeg 없이 규칙을 테스트할 수 있다.
+
+1. `mediaProbe.ts`가 코덱, 비트레이트, 해상도, fps, 색 정보를 읽는다.
+2. `sourceClassifier.ts`가 픽셀당 비트(bpp)를 구한다. HEVC는 1.5를 곱해 H.264와 맞춘다. 0.3 이상이면 시험 없이 지금 설정으로 인코딩한다. libx265와 CRF 24 이상에서만 잰 기준이라, 그 밖에는 항상 시험한다.
+3. `encodeCandidates.ts`가 후보를 화질이 높은 순서로 만든다.
+   - libx265: 지금 설정 → 절약 params(`aq-mode=2:aq-strength=1.0:psy-rdoq=0`) → 절약 params와 CRF +2(최대 26)
+   - VideoToolbox: 지금 품질 → 품질 -10(최소 55)
+   - HDR 영상은 첫 후보만 시험한다. 나머지는 SDR에서만 쟀다.
+4. `sizePredictor.ts`가 2초 구간 5개(15초 이하는 전체)의 시험 결과로 전체 크기를 추정한다. medium보다 느린 preset은 medium으로 시험하고 1.15를 곱한다.
+5. `encodePlanner.ts`가 예상 크기(영상+오디오)가 원본의 `100 - minSavingPercent`% 이하인 첫 후보를 고른다. 없으면 원본을 유지한다. 시험이 실패하면 지금 설정으로 인코딩한다.
+
+시험 인코딩은 `-f framecrc`로 프레임 크기만 읽으므로 임시 파일을 만들지 않는다. 기준값은 공개 샘플로 잰 것이고, VideoToolbox와 아이폰 원본에서는 아직 재지 않았다.
 
 ## 기본 FFmpeg/Exif 옵션 (UI 기본값)
 - `-c:v libx265 -preset veryslow -crf 24 -pix_fmt yuv420p10le`
