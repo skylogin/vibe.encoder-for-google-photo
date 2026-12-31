@@ -3,6 +3,7 @@ import type { BrowserWindow } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { JobQueue } from "./queue/jobQueue.js";
+import { QueueStore } from "./queue/queueStore.js";
 import { registerQueueIpc } from "./ipc/queueIpc.js";
 import { ConfigManager } from "./config/configManager.js";
 import { PowerGuard } from "./power/powerGuard.js";
@@ -10,6 +11,14 @@ import { sendToWindow } from "./window/sendToWindow.js";
 import { IpcChannel, type JobStatusEvent } from "../common/ipc.js";
 
 let mainWindow: BrowserWindow | null = null;
+
+/**
+ * 앱은 하나만 띄운다. 둘이 같은 작업 목록을 되살리면 같은 영상을 두 번 인코딩하고,
+ * 서로의 임시 파일을 지울 수 있다.
+ * exit은 before-quit을 거치지 않으므로 먼저 뜬 앱의 목록을 건드리지 않는다.
+ */
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) app.exit(0);
 
 /**
  * 설정과 로그는 사용자 데이터 폴더에 둔다.
@@ -22,7 +31,8 @@ const queue = new JobQueue({
   logsDir: path.join(userDataDir, "logs"),
   tools: config.getConfig().ffmpeg,
   // 잠자기 방지는 인코딩하는 동안만 켠다.
-  power: new PowerGuard({ blocker: powerSaveBlocker })
+  power: new PowerGuard({ blocker: powerSaveBlocker }),
+  store: new QueueStore(userDataDir)
 });
 queue.setMaxConcurrency(config.getConfig().concurrency);
 
@@ -88,8 +98,8 @@ const createWindow = async () => {
 };
 
 app.whenReady().then(async () => {
+  if (!isFirstInstance) return;
   registerQueueIpc(ipcMain, queue, config);
-  await createWindow();
   queue.on("progress", (job, progress) => {
     sendToWindow(mainWindow, IpcChannel.progressEvent, { id: job.id, progress });
   });
@@ -101,6 +111,19 @@ app.whenReady().then(async () => {
   });
   queue.on("log", (job, message) => {
     sendToWindow(mainWindow, IpcChannel.logEvent, { id: job.id, message });
+  });
+  // 창보다 먼저 되살린다. 화면은 열리면서 이 목록을 받아 간다.
+  queue.restore();
+  await createWindow();
+
+  // 앱을 한 번 더 열면 새로 띄우지 않고 이 창을 앞으로 가져온다.
+  app.on("second-instance", () => {
+    if (!mainWindow) {
+      void createWindow();
+      return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
   });
 
   app.on("activate", () => {
@@ -136,7 +159,7 @@ app.on("before-quit", (event) => {
       defaultId: 1,
       cancelId: 1,
       message: "인코딩 중인 작업이 있습니다.",
-      detail: "종료하면 진행 중인 작업을 멈추고 임시 파일(.encoding)을 지웁니다. 원본과 완성된 결과물은 그대로 둡니다."
+      detail: "종료하면 진행 중인 작업을 멈춥니다. 다음에 앱을 열면 그 영상은 처음부터 다시 인코딩하고, 대기 중인 영상은 이어서 합니다. 원본과 완성된 결과물은 그대로 둡니다."
     };
     const choice = mainWindow
       ? dialog.showMessageBoxSync(mainWindow, options)

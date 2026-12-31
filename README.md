@@ -12,6 +12,7 @@ Electron 45를 씁니다. macOS 12 이상이 필요합니다.
 - 메타데이터 보존: 인코딩 후 exiftool 한 번 실행으로 `-TagsFromFile <src> -All:All` + 생성/수정시각을 촬영일로 덮기
 - 파일 안전: 출력은 `<이름>.encoding.<확장자>` 임시 파일에 쓴 뒤 이름을 바꾼다. 원본이나 같은 이름의 기존 파일은 덮어쓰거나 지우지 않고 ` (1)` 같은 번호를 붙인다
 - 큐/스케줄러: 자동 실행, canceling→canceled 처리, 완료/실패/취소 후 다음 대기 자동 시작, 드래그 재정렬, per-job 로그/상세/비교 팝업
+- 목록 복원: 대기 중인 작업과 실패한 작업을 `<userData>/queue.json`에 저장하고 다음 실행 때 되살린다. 인코딩하던 영상은 처음부터 다시 한다. 앱은 하나만 뜬다
 - 진행률/ETA: `-progress` 블록 단위로 읽는다(조각 경계 처리). ffprobe duration + ffmpeg speed 기반, 완료/취소 시 ETA 숨김
 - 로그: 실시간 IPC + `<userData>/logs/all.log`, `<userData>/logs/<job>.log`(비동기 스트림), 팝업은 열 때 파일을 한 번 읽고 이후 실시간 줄을 덧붙인다
 - 설정: `<userData>/config.json`. 옵션 팝업에서 바꾼 값을 저장하고 다음 실행 때 불러온다. ffmpeg·ffprobe·exiftool 경로도 여기서 바꾼다(예시: `.encoder-for-google-photo/config.example.json`). `ENCODER_CONFIG_DIR`로 설정 폴더를 바꿀 수 있다

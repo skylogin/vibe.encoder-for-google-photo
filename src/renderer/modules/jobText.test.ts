@@ -27,6 +27,10 @@ describe("planTextOf", () => {
     expect(planTextOf(kept())).toBe(KEPT_ORIGINAL_MESSAGE);
   });
 
+  it("앱이 꺼져서 다시 하는 작업을 알린다", () => {
+    expect(planTextOf({ state: "queued", encodeOptions, interrupted: true })).toContain("처음부터");
+  });
+
   it("수동 모드와 대기 중에는 보이지 않는다", () => {
     expect(
       planTextOf({ state: "running", encodeOptions: { ...encodeOptions, mode: "manual" }, plan })

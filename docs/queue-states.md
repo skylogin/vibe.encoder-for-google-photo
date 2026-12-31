@@ -59,3 +59,12 @@ Notes
 - `queued` 취소는 파일을 건드리지 않는다.
 - ETA는 ffprobe duration + ffmpeg speed로 계산하며, 완료/취소 후에는 0/숨김 처리.
 - 로그는 실시간 IPC + `<userData>/logs/all.log`, `<userData>/logs/<job>.log`로 기록되고, UI 팝업에서 라인번호와 최신 줄을 확인할 수 있다.
+
+## 앱을 껐다 켤 때
+- 목록이 바뀌면 `queue.json`에 저장한다(`queueStore.ts`). 0.2초 동안 모았다가 한 번에 쓴다.
+- `queued`와 `failed`는 그대로 되살린다. `done`과 `canceled`는 저장하지 않는다.
+- 진행 중이던 작업은 `queued`로 되살리고 `interrupted`를 붙인다. 처음부터 다시 인코딩한다.
+- 앱이 갑자기 꺼졌으면 `.encoding` 파일이 남는다. 저장해 둔 경로의 파일만 지운다. 원본 옆에 있고 이름이 `.encoding`인지 다시 확인한다.
+- 원본이 옮겨졌으면 차례가 왔을 때 `failed`로 끝난다.
+- 저장된 값은 화면에서 온 값처럼 검사한다. 파일이 깨졌으면 `queue.json.broken`으로 남긴다.
+- 앱은 하나만 뜬다. 둘이 같은 목록을 되살리면 서로의 임시 파일을 지울 수 있다.

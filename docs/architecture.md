@@ -4,7 +4,7 @@
 - **Renderer (React + Tailwind)**: 드래그앤드롭/첨부로 큐 생성, 옵션 팝업(FFmpeg 옵션/메타 복사/caffeinate), 진행률+ETA, 로그 팝업, 메타데이터 상세/비교 UI, 큐 재정렬/삭제/중단.
 - **Main (Electron)**: 큐 스케줄러, IPC 핸들러, config manager, caffeinate 관리, ffmpeg 실행/취소, exiftool 후처리·검증, 로그 파일 저장.
 - **Workers**: `child_process.spawn` 기반 ffmpeg/exiftool. stdout/stderr에서 progress 파싱, 실패 시 stderr tail 포함 에러 전달.
-- **로컬 스토어**: `<userData>/config.json`. 도구 경로, 동시 작업 수, 마지막 인코딩 옵션을 저장한다. 기본값은 `src/common/defaults.ts` 한 곳에 둔다.
+- **로컬 스토어**: `<userData>/config.json`. 도구 경로, 동시 작업 수, 마지막 인코딩 옵션을 저장한다. 기본값은 `src/common/defaults.ts` 한 곳에 둔다. 작업 목록은 `<userData>/queue.json`에 따로 저장한다.
 
 ```
 Renderer (React/Tailwind)
