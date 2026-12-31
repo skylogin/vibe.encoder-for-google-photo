@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Job } from "../../common/types.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
+import { dolbyConfig, makeMov } from "../../testing/makeMov.js";
 import { JobQueue, type PowerControl } from "./jobQueue.js";
 
 /**
@@ -48,7 +49,10 @@ beforeAll(() => {
       `  exit 0`,
       `esac`,
       `for last; do :; done`,
-      `echo encoded > "$last"`,
+      // FFMPEG_OUTPUT: 결과물로 이 파일을 복사한다. -t가 있으면 HDR을 미리 보는 짧은 인코딩이다.
+      `out="${"$"}{FFMPEG_OUTPUT}"`,
+      `case "$*" in *"-t 0.5 "*) out="${"$"}{FFMPEG_TEST_OUTPUT:-$out}";; esac`,
+      `if [ -n "$out" ]; then cp "$out" "$last"; else echo encoded > "$last"; fi`,
       // FFMPEG_TOTAL_SIZE: 이만큼 썼다고 알린 뒤, 멈출 때까지 인코딩을 계속하는 것처럼 기다린다.
       `if [ -n "${"$"}{FFMPEG_TOTAL_SIZE}" ]; then`,
       `  printf 'total_size=%s\\nout_time=00:00:01.000000\\nprogress=continue\\n' "${"$"}{FFMPEG_TOTAL_SIZE}"`,
@@ -107,6 +111,8 @@ beforeEach(() => {
   delete process.env.FFMPEG_TOTAL_SIZE;
   delete process.env.EXIF_GROW;
   delete process.env.FFPROBE_JSON;
+  delete process.env.FFMPEG_OUTPUT;
+  delete process.env.FFMPEG_TEST_OUTPUT;
   ["SAMPLE_1", "SAMPLE_2", "SAMPLE_3", "SAMPLE_SLEEP", "SAMPLE_FAIL"].forEach((k) => delete process.env[k]);
 });
 
@@ -723,5 +729,57 @@ describe("JobQueue 명령 자동 선택", () => {
     expect(Date.now() - started).toBeLessThan(3000);
     expect((await done).state).toBe("canceled");
     expect(fs.readdirSync(workDir)).toEqual(["AA.MOV"]);
+  });
+});
+
+describe("JobQueue HDR 정보 지키기", () => {
+  /** 가짜 ffprobe는 HLG 영상이라고 답한다. */
+  const writeMov = (dir: string, name: string, boxes: Record<string, Buffer>, mediaBytes: number) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, makeMov(boxes, { mediaBytes }));
+    return file;
+  };
+  const ambient = { amve: Buffer.alloc(8) };
+  const encodes = () =>
+    fs.readFileSync(callLog, "utf8").split("\n").filter((c) => c.startsWith("ffmpeg") && !c.includes("-t 0.5"));
+
+  it("ffmpeg가 정보를 남기지 못하면 전체를 인코딩하지 않고 원본을 유지한다", async () => {
+    process.env.FFMPEG_OUTPUT = writeMov(logsDir, "plain.mov", {}, 10);
+    const job = await runOne(newQueue(), writeMov(workDir, "HA.MOV", ambient, 5000));
+    expect(job.state).toBe("done");
+    expect(job.result?.kind === "kept-original" && job.result.reason).toContain("주변 밝기 정보");
+    expect(encodes()).toEqual([]);
+    expect(fs.readdirSync(workDir)).toEqual(["HA.MOV"]);
+  });
+
+  it("정보가 남으면 끝까지 인코딩한다", async () => {
+    process.env.FFMPEG_OUTPUT = writeMov(logsDir, "hdr.mov", ambient, 10);
+    const job = await runOne(newQueue(), writeMov(workDir, "HB.MOV", ambient, 5000));
+    expect(job.result?.kind).toBe("encoded");
+    expect(job.warnings ?? []).toEqual([]);
+    expect(encodes()).toHaveLength(1);
+  });
+
+  it("미리 볼 때는 남았는데 결과물에서 빠졌으면 원본을 유지한다", async () => {
+    process.env.FFMPEG_TEST_OUTPUT = writeMov(logsDir, "hdr.mov", ambient, 10);
+    process.env.FFMPEG_OUTPUT = writeMov(logsDir, "plain.mov", {}, 10);
+    const job = await runOne(newQueue(), writeMov(workDir, "HC.MOV", ambient, 5000));
+    expect(job.result?.kind === "kept-original" && job.result.reason).toContain("결과물에 HDR");
+    expect(fs.readdirSync(workDir)).toEqual(["HC.MOV"]);
+  });
+
+  it("Dolby Vision이 빠지면 결과물을 남기고 알린다", async () => {
+    process.env.FFMPEG_OUTPUT = writeMov(logsDir, "plain.mov", {}, 10);
+    const input = writeMov(workDir, "HD.MOV", { dvvC: dolbyConfig(8, 4) }, 5000);
+    const job = await runOne(newQueue(), input);
+    expect(job.result?.kind).toBe("encoded");
+    expect(job.warnings).toEqual(["Dolby Vision 정보는 빠지고 HLG로 저장했습니다"]);
+  });
+
+  it("기본 화면이 없는 Dolby Vision은 인코딩하지 않는다", async () => {
+    const input = writeMov(workDir, "HE.MOV", { dvcC: dolbyConfig(5, 0) }, 5000);
+    const job = await runOne(newQueue(), input);
+    expect(job.result?.kind === "kept-original" && job.result.reason).toContain("Dolby Vision");
+    expect(encodes()).toEqual([]);
   });
 });

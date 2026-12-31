@@ -42,6 +42,8 @@ export interface FfmpegArgExtras {
   color?: ColorInfo;
   /** 담을 스트림. 없으면 데이터 스트림만 빼고 전부 담는다. */
   streams?: StreamSelection;
+  /** 앞부분만 인코딩할 길이(초). 없으면 전체다. */
+  seconds?: number;
 }
 
 /** -map 인자를 만든다. */
@@ -87,6 +89,7 @@ export const buildFfmpegArgs = (
     "-y",
     "-progress",
     "pipe:1",
+    ...(extras.seconds ? ["-t", String(extras.seconds)] : []),
     "-i",
     job.inputPath,
     ...buildMapArgs(extras.streams),

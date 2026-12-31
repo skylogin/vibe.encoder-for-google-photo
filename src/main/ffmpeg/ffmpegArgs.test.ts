@@ -31,6 +31,12 @@ describe("buildFfmpegArgs", () => {
     expect(args.at(-1)).toBe("/in/IMG_0001_ffp.MOV");
   });
 
+  it("앞부분만 인코딩할 때는 길이를 입력 앞에 둔다", () => {
+    const args = buildFfmpegArgs(baseJob(), defaults, { seconds: 0.5 });
+    expect(args.join(" ")).toContain("-t 0.5 -i /in/IMG_0001.MOV");
+    expect(buildFfmpegArgs(baseJob(), defaults)).not.toContain("-t");
+  });
+
   it("옵션이 없으면 기본 crf·preset을 쓴다", () => {
     const args = buildFfmpegArgs(baseJob(), defaults);
     expect(valueAfter(args, "-crf")).toBe("24");

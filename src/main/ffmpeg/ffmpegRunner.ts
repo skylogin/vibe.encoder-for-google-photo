@@ -9,7 +9,8 @@ import {
   parseFrameSizes
 } from "./ffmpegArgs.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
-import { probeMedia, type ColorInfo, type MediaInfo, type StreamSelection } from "./mediaProbe.js";
+import { readHdrInfo, type HdrInfo } from "./hdrMetadata.js";
+import { probeFrameData, probeMedia, type ColorInfo, type MediaInfo, type StreamSelection } from "./mediaProbe.js";
 import type { SampleSegment } from "./sizePredictor.js";
 
 export interface FfmpegOptions {
@@ -27,6 +28,8 @@ export interface RunOptions {
   outputPath?: string;
   color?: ColorInfo;
   streams?: StreamSelection;
+  /** 앞부분만 인코딩할 길이(초). 없으면 전체다. */
+  seconds?: number;
   /** 쓴 크기가 이 값(byte)을 넘으면 인코딩을 멈춘다. */
   maxBytes?: number;
 }
@@ -65,7 +68,12 @@ export class FfmpegRunner {
     const args = buildFfmpegArgs(
       job,
       { crf: this.defaultCrf, preset: this.defaultPreset },
-      { outputPath: runOptions.outputPath, color: runOptions.color, streams: runOptions.streams }
+      {
+        outputPath: runOptions.outputPath,
+        color: runOptions.color,
+        streams: runOptions.streams,
+        seconds: runOptions.seconds
+      }
     );
     const { command, commandArgs } = buildSpawnCommand(
       this.ffmpegPath,
@@ -200,5 +208,10 @@ export class FfmpegRunner {
   /** ffprobe로 길이와 색 정보를 비동기로 읽는다. */
   probe(inputPath: string, onWarn?: (message: string) => void): Promise<MediaInfo> {
     return probeMedia(this.ffmpegPath, inputPath, onWarn, this.ffprobePath);
+  }
+
+  /** 파일에 있는 HDR 정보를 읽는다. 읽지 못하면 오류를 던진다. */
+  readHdr(filePath: string): Promise<HdrInfo> {
+    return readHdrInfo(filePath, (target) => probeFrameData(this.ffmpegPath, target, this.ffprobePath));
   }
 }

@@ -18,6 +18,7 @@ Electron 45를 씁니다. macOS 12 이상이 필요합니다.
   - `<userData>` 위치: macOS `~/Library/Application Support/<앱 이름>`, Windows `%APPDATA%\<앱 이름>`
 - 잠자기 방지: 인코딩하는 동안만 켠다. caffeinate는 macOS에서만 쓴다. Windows에서는 nice를 쓰지 않는다
 - 메타 확인: 메타 복사 뒤 촬영일·기기·GPS가 결과물에 있는지 본다. 빠지면 로그에 경고를 남기고 결과물은 유지한다
+- HDR 정보 확인: HDR10 밝기 정보와 아이폰 HLG의 주변 밝기 정보가 결과물에 남는지 본다. 오래된 ffmpeg(6.1에서 확인)는 이 정보를 버리므로, 앞부분 0.5초를 먼저 인코딩해 보고 남지 않으면 원본을 유지한다. Dolby Vision 정보가 빠지면 목록에 알린다
 - 결과 보호: 인코딩 전에 exiftool과 디스크 여유 공간을 확인한다. 메타 복사가 실패해도 인코딩 결과는 남기고 경고한다
 - 용량 확인: 결과물이 원본의 95%를 넘으면 인코딩을 멈추고 새 파일을 만들지 않는다. 목록에는 `원본 유지`로 보인다
 - 취소: 메타 복사(exiftool) 중에 취소해도 exiftool을 멈추고 `canceled`로 끝낸다
@@ -48,5 +49,5 @@ yarn dev       # renderer+main+electron 동시 실행
 - `yarn dev` : 위 세 개를 동시에 실행
 
 ## 참고
-- FFmpeg/ffprobe/exiftool은 별도 설치 필요(자동 경로 탐색 예정).
+- FFmpeg/ffprobe/exiftool은 별도 설치 필요(자동 경로 탐색 예정). HDR 영상은 최신 ffmpeg가 필요하다(9.0.2에서 확인).
 - macOS 우선; Windows/Linux 포팅을 고려해 모듈화.
