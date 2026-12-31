@@ -215,10 +215,17 @@ const QueueRow = memo(function QueueRow({
           ))}
         </div>
         <div className="w-56 flex-shrink-0">
-          <ProgressBar percent={percent} />
-          <div className="text-[11px] text-slate-500 text-right mt-1">
-            {percent.toFixed(1)}% {etaMs !== undefined ? `· ${formatDuration(etaMs)} 남음` : ""}
-          </div>
+          {kept ? (
+            // 100%로 보이면 새 파일이 생긴 것으로 오해한다.
+            <div className="text-xs text-slate-300 text-right">새 파일 없음 · 원본 그대로</div>
+          ) : (
+            <>
+              <ProgressBar percent={percent} />
+              <div className="text-[11px] text-slate-500 text-right mt-1">
+                {percent.toFixed(1)}% {etaMs !== undefined ? `· ${formatDuration(etaMs)} 남음` : ""}
+              </div>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-2 overflow-visible flex-wrap justify-end flex-shrink-0 w-[260px] max-w-full">
           {renderActions(job, {
