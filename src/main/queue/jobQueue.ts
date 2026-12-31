@@ -32,6 +32,7 @@ import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.j
 import { reorderQueued } from "../../common/reorder.js";
 import { KEPT_ORIGINAL_MESSAGE, sizeLimitFor } from "../../common/sizeLimit.js";
 import { JobLogger } from "./jobLogger.js";
+import type { QueueStore, StoredJob } from "./queueStore.js";
 
 interface QueueEvents {
   progress: (job: Job, progress: ProgressSnapshot) => void;
@@ -50,6 +51,8 @@ export interface JobQueueOptions {
   logsDir: string;
   tools?: Partial<ToolPaths>;
   power?: PowerControl;
+  /** 있으면 restore()를 부른 뒤부터 목록을 저장한다. */
+  store?: QueueStore;
   /** ffmpeg·exiftool이 종료 신호 뒤 끝나기를 기다리는 시간(ms). 테스트에서 줄인다. */
   killGraceMs?: number;
   /** 폴더가 있는 디스크의 여유 공간(byte). 테스트에서 바꿔 끼운다. */
@@ -60,6 +63,9 @@ const diskFreeBytes = async (dir: string) => {
   const { bavail, bsize } = await fs.promises.statfs(dir);
   return bavail * bsize;
 };
+
+/** 목록이 바뀐 뒤 저장하기까지 모으는 시간(ms). 파일을 많이 넣어도 한 번만 쓴다. */
+const SAVE_DELAY_MS = 200;
 
 const toMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -99,6 +105,10 @@ export class JobQueue extends EventEmitter {
   private readonly tempOutputs = new Map<string, string>();
   private readonly logger: JobLogger;
   private readonly freeBytes: (dir: string) => Promise<number>;
+  private readonly store?: QueueStore;
+  /** 저장해도 되는 상태. 저장된 목록을 읽기 전과 종료를 시작한 뒤에는 쓰지 않는다. */
+  private canSave = false;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: JobQueueOptions) {
     super();
@@ -111,6 +121,7 @@ export class JobQueue extends EventEmitter {
     this.exif = new ExifService(tools.exiftool, options.killGraceMs);
     this.freeBytes = options.freeBytes ?? diskFreeBytes;
     this.power = options.power;
+    this.store = options.store;
     this.logger = new JobLogger(options.logsDir);
 
     // heartbeat: 이벤트가 빠져도 renderer가 상태를 다시 맞추게 한다.
@@ -130,6 +141,66 @@ export class JobQueue extends EventEmitter {
   /** 타이머를 멈춘다. 앱 종료·테스트에서 부른다. */
   dispose() {
     clearInterval(this.heartbeat);
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+  }
+
+  /**
+   * 지난 실행에서 끝내지 못한 작업을 되살리고, 이때부터 목록을 저장한다.
+   * 인코딩하던 작업은 처음부터 다시 한다. 갑자기 꺼져서 남은 임시 파일은 지운다.
+   */
+  restore() {
+    if (!this.store || this.canSave) return;
+    const stored = this.store.load();
+    for (const { tempPath, ...job } of stored) {
+      if (tempPath) {
+        this.removeFile(tempPath);
+        this.removeFile(exifTempPathFor(tempPath));
+      }
+      this.jobs.push({
+        ...job,
+        outputPath: "",
+        updatedAt: Date.now(),
+        progress: { percent: 0, outTimeMs: 0 },
+        logs: [],
+        logPath: this.logger.logPathFor(job.id)
+      });
+    }
+    this.canSave = true;
+    this.tick();
+  }
+
+  /** 다음 실행에서 되살릴 작업만 고른다. 끝났거나 취소한 작업은 뺀다. */
+  private storedJobs(): StoredJob[] {
+    return this.jobs.flatMap((job): StoredJob[] => {
+      const active = ACTIVE_STATES.has(job.state) && job.state !== "canceling";
+      if (!active && job.state !== "queued" && job.state !== "failed") return [];
+      return [
+        {
+          id: job.id,
+          inputPath: job.inputPath,
+          encodeOptions: { ...DEFAULT_ENCODE_OPTIONS, ...job.encodeOptions },
+          createdAt: job.createdAt,
+          state: job.state === "failed" ? "failed" : "queued",
+          interrupted: active || job.interrupted || undefined,
+          tempPath: active ? this.tempOutputs.get(job.id) : undefined,
+          error: job.error
+        }
+      ];
+    });
+  }
+
+  /** 목록이 바뀌면 부른다. 잠깐 모았다가 한 번에 쓴다. */
+  private scheduleSave() {
+    if (!this.canSave || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.saveNow(), SAVE_DELAY_MS);
+    this.saveTimer.unref?.();
+  }
+
+  private saveNow() {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (this.canSave) this.store?.save(this.storedJobs());
   }
 
   enqueue(partial: Partial<Job>) {
@@ -147,6 +218,7 @@ export class JobQueue extends EventEmitter {
       logPath: this.logger.logPathFor(id)
     };
     this.jobs.push(job);
+    this.scheduleSave();
     this.tick();
   }
 
@@ -159,6 +231,7 @@ export class JobQueue extends EventEmitter {
     const reordered = reorderQueued(this.jobs, idOrder);
     this.jobs.length = 0;
     this.jobs.push(...reordered);
+    this.scheduleSave();
   }
 
   pause() {
@@ -178,12 +251,16 @@ export class JobQueue extends EventEmitter {
   /**
    * 앱을 끄기 전에 부른다.
    * 1. 새 작업을 시작하지 않는다.
-   * 2. 진행 중인 ffmpeg·exiftool을 멈춘다.
-   * 3. 모든 작업이 끝나거나 timeoutMs가 지나면 남은 임시 파일을 지운다.
+   * 2. 목록을 저장한다. 진행 중인 작업은 다음에 열 때 처음부터 다시 한다.
+   * 3. 진행 중인 ffmpeg·exiftool을 멈춘다.
+   * 4. 모든 작업이 끝나거나 timeoutMs가 지나면 남은 임시 파일을 지운다.
    * 원본과 완성된 결과물은 건드리지 않는다.
    */
   async shutdown(timeoutMs = 8000): Promise<void> {
     this.shuttingDown = true;
+    this.saveNow();
+    // 아래에서 멈추는 작업은 사용자가 취소한 것이 아니다. 취소로 저장하지 않는다.
+    this.canSave = false;
     this.jobs
       .filter((j) => ACTIVE_STATES.has(j.state) && j.state !== "canceling")
       .forEach((j) => this.cancel(j.id));
@@ -216,6 +293,7 @@ export class JobQueue extends EventEmitter {
     }
     this.jobs.splice(idx, 1);
     this.jobs.unshift(job); // ensure it runs next
+    this.scheduleSave();
     this.tick();
   }
 
@@ -228,12 +306,14 @@ export class JobQueue extends EventEmitter {
       // 아직 아무 파일도 쓰지 않았다. 같은 이름의 기존 파일을 지우지 않는다.
       job.state = "canceled";
       this.canceling.delete(jobId);
+      this.scheduleSave();
       this.emit("status", job);
       return;
     }
 
     if (ACTIVE_STATES.has(job.state) && job.state !== "canceling") {
       job.state = "canceling";
+      this.scheduleSave();
       this.emit("status", job);
       const stopped = this.ffmpeg.stop(jobId);
       // 분석 중이면 다음 시험을 막고, 후처리 중이면 exiftool도 끝낸다.
@@ -315,6 +395,7 @@ export class JobQueue extends EventEmitter {
     job.state = state;
     job.updatedAt = Date.now();
     job.error = error;
+    this.scheduleSave();
     this.emit("status", job);
   }
 
@@ -326,6 +407,10 @@ export class JobQueue extends EventEmitter {
     };
 
     const startedAt = Date.now();
+    if (job.interrupted) {
+      pushLog("[restore] 지난번에 앱이 꺼져서 처음부터 다시 인코딩한다");
+      job.interrupted = undefined;
+    }
     this.assertInputFile(job.inputPath);
     const copyMetadata = job.encodeOptions?.copyMetadata ?? true;
     const copyTimestamps = job.encodeOptions?.copyTimestamps ?? true;
@@ -341,6 +426,7 @@ export class JobQueue extends EventEmitter {
     job.outputPath = finalPath;
     const tempPath = tempPathFor(finalPath);
     this.tempOutputs.set(job.id, tempPath);
+    this.scheduleSave();
     this.emit("status", job);
 
     const media = await this.ffmpeg.probe(job.inputPath, pushLog);
@@ -674,6 +760,7 @@ export class JobQueue extends EventEmitter {
     const idx = this.jobs.findIndex((j) => j.id === jobId);
     if (idx === -1) return;
     const [job] = this.jobs.splice(idx, 1);
+    this.scheduleSave();
     if (job) void this.logger.remove(job);
   }
 

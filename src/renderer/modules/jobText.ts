@@ -6,10 +6,13 @@ import type { UiJob } from "./types.js";
  * 수동 모드는 항상 옵션의 명령을 쓰므로 따로 보일 것이 없다.
  */
 export const planTextOf = (
-  job: Pick<UiJob, "state" | "encodeOptions" | "plan" | "result">
+  job: Pick<UiJob, "state" | "encodeOptions" | "plan" | "result" | "interrupted">
 ): string | null => {
   if (isKeptOriginal(job)) {
     return (job.result?.kind === "kept-original" && job.result.reason) || KEPT_ORIGINAL_MESSAGE;
+  }
+  if (job.state === "queued" && job.interrupted) {
+    return "인코딩하던 중에 앱이 꺼져서 처음부터 다시 합니다";
   }
   if (job.encodeOptions?.mode === "manual") return null;
   if (job.state === "analyzing") return "짧게 시험해서 이 영상에 맞는 명령을 고르는 중입니다";

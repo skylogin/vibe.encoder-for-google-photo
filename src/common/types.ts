@@ -24,6 +24,8 @@ export interface Job {
   logPath?: string;
   /** 작업은 끝났지만 확인이 필요한 점(메타 누락 등). */
   warnings?: string[];
+  /** 인코딩하던 중에 앱이 꺼져서 처음부터 다시 기다리는 작업. 시작하면 지운다. */
+  interrupted?: boolean;
   /** 분석이 끝나면 생긴다. 고른 명령과 예상 크기. */
   plan?: EncodePlan;
   /** 끝난 작업의 결과. done일 때만 있다. */
