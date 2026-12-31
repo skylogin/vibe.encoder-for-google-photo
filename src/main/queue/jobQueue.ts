@@ -484,7 +484,7 @@ export class JobQueue extends EventEmitter {
     // 출력 경로는 main이 정한다. 원본과 기존 파일은 절대 덮어쓰지 않는다.
     const finalPath = this.pickOutputPath(job);
     if (finalPath !== job.outputPath) {
-      pushLog(`[output] 출력 경로: ${finalPath}`);
+      pushLog(`[output] 새 파일을 만들면 저장할 경로: ${finalPath}`);
     }
     job.outputPath = finalPath;
     const tempPath = tempPathFor(finalPath);

@@ -5,7 +5,8 @@
   "main": "dist/main/main/index.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "npm run build:main && concurrently -k \"npm:watch:main\" \"npm:dev:renderer\" \"npm:start:electron\"",
+    "clean:renderer": "node -e \"require('node:fs').rmSync('dist/renderer',{recursive:true,force:true})\"",
+    "dev": "npm run clean:renderer && npm run build:main && concurrently -k \"npm:watch:main\" \"npm:dev:renderer\" \"npm:start:electron\"",
     "watch:main": "tsc -w -p tsconfig.main.json",
     "dev:renderer": "vite build --watch",
     "start:electron": "cross-env ELECTRON_RUN_AS_NODE= NODE_ENV=development electron .",
