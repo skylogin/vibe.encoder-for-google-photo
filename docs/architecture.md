@@ -67,7 +67,7 @@ Main (Electron)
    - libx265: 지금 설정 → 절약 params(`aq-mode=2:aq-strength=1.0:psy-rdoq=0`) → 절약 params와 CRF +2(최대 26)
    - VideoToolbox: 지금 품질 → 품질 -10(최소 55)
    - HDR 영상은 첫 후보만 시험한다. 나머지는 SDR에서만 쟀다.
-4. `sizePredictor.ts`가 2초 구간 5개(15초 이하는 전체)의 시험 결과로 전체 크기를 추정한다. medium보다 느린 preset은 medium으로 시험하고 1.15를 곱한다.
+4. `sizePredictor.ts`가 2초 구간 5개(15초 이하는 전체)의 시험 결과로 전체 크기를 추정한다. medium보다 느린 preset은 medium으로 시험하고 1.15를 곱한다(`slow`와 `veryslow`에서 쟀다).
 5. `encodePlanner.ts`가 예상 크기(영상+오디오)가 원본의 `100 - minSavingPercent`% 이하인 첫 후보를 고른다. 없으면 원본을 유지한다. 시험이 실패하면 지금 설정으로 인코딩한다.
 
 시험 인코딩은 `-f framecrc`로 프레임 크기만 읽으므로 임시 파일을 만들지 않는다. 기준값은 공개 샘플로 잰 것이고, VideoToolbox와 아이폰 원본에서는 아직 재지 않았다.
