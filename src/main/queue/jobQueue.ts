@@ -38,6 +38,7 @@ interface QueueEvents {
   progress: (job: Job, progress: ProgressSnapshot) => void;
   status: (job: Job) => void;
   log: (job: Job, message: string) => void;
+  paused: (paused: boolean) => void;
 }
 
 /** 잠자기 방지. main에서는 PowerGuard를 넣는다. */
@@ -152,7 +153,8 @@ export class JobQueue extends EventEmitter {
   restore() {
     if (!this.store || this.canSave) return;
     const stored = this.store.load();
-    for (const { tempPath, ...job } of stored) {
+    if (stored.paused) this.setPaused(true);
+    for (const { tempPath, ...job } of stored.jobs) {
       if (tempPath) {
         this.removeFile(tempPath);
         this.removeFile(exifTempPathFor(tempPath));
@@ -200,7 +202,7 @@ export class JobQueue extends EventEmitter {
   private saveNow() {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    if (this.canSave) this.store?.save(this.storedJobs());
+    if (this.canSave) this.store?.save({ jobs: this.storedJobs(), paused: this.userPaused });
   }
 
   enqueue(partial: Partial<Job>) {
@@ -234,13 +236,50 @@ export class JobQueue extends EventEmitter {
     this.scheduleSave();
   }
 
+  /** 다음 작업을 시작하지 않는다. 인코딩 중인 작업은 끝까지 한다. */
   pause() {
-    this.userPaused = true;
+    this.setPaused(true);
   }
 
   resume() {
-    this.userPaused = false;
+    this.setPaused(false);
     this.tick();
+  }
+
+  isPaused(): boolean {
+    return this.userPaused;
+  }
+
+  private setPaused(paused: boolean) {
+    if (this.userPaused === paused) return;
+    this.userPaused = paused;
+    this.scheduleSave();
+    this.emit("paused", paused);
+  }
+
+  /**
+   * 실패하거나 취소한 작업을 대기 목록 끝에 다시 넣는다. 넣을 때의 옵션을 그대로 쓴다.
+   * 이 큐에 없는 작업이면 false를 돌려준다.
+   */
+  retry(jobId: string): boolean {
+    const idx = this.jobs.findIndex((j) => j.id === jobId);
+    const job = this.jobs[idx];
+    if (!job) return false;
+    if (job.state !== "failed" && job.state !== "canceled") return true;
+    this.jobs.splice(idx, 1);
+    this.jobs.push(job);
+    // 지난 실행의 결과를 지운다. 로그는 이어서 쌓는다.
+    Object.assign(job, {
+      outputPath: "",
+      progress: { percent: 0, outTimeMs: 0 },
+      warnings: undefined,
+      interrupted: undefined,
+      plan: undefined,
+      result: undefined
+    } satisfies Partial<Job>);
+    this.transition(job, "queued");
+    this.tick();
+    return true;
   }
 
   /** ffmpeg나 exiftool이 돌고 있을 수 있는 작업이 있는지 본다. */
@@ -282,7 +321,7 @@ export class JobQueue extends EventEmitter {
   }
 
   startJob(jobId: string) {
-    this.userPaused = false;
+    this.setPaused(false);
     // move target queued job to front
     const idx = this.jobs.findIndex((j) => j.id === jobId);
     if (idx === -1) return;

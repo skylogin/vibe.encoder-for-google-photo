@@ -6,7 +6,7 @@ import type { Job } from "../../common/types.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { dolbyConfig, makeMov } from "../../testing/makeMov.js";
 import { JobQueue, type PowerControl } from "./jobQueue.js";
-import { QueueStore } from "./queueStore.js";
+import { QueueStore, type StoredJob } from "./queueStore.js";
 
 /**
  * 실제 ffmpeg 대신 가짜 실행 파일을 PATH 앞에 둔다.
@@ -840,17 +840,16 @@ describe("JobQueue 목록 되살리기", () => {
     fs.writeFileSync(`${temp}_exiftool_tmp`, "partial");
     fs.writeFileSync(path.join(workDir, "other.encoding.MOV"), "keep");
     const partial = makeJob(input, "_ffp");
-    new QueueStore(logsDir).save([
-      {
-        id: partial.id!,
-        inputPath: input,
-        encodeOptions: partial.encodeOptions!,
-        createdAt: 1,
-        state: "queued",
-        interrupted: true,
-        tempPath: temp
-      }
-    ]);
+    const stored: StoredJob = {
+      id: partial.id!,
+      inputPath: input,
+      encodeOptions: partial.encodeOptions!,
+      createdAt: 1,
+      state: "queued",
+      interrupted: true,
+      tempPath: temp
+    };
+    new QueueStore(logsDir).save({ jobs: [stored], paused: false });
     const queue = openQueue();
     const done = waitForFinal(queue, partial.id!);
     queue.restore();
@@ -878,6 +877,9 @@ describe("JobQueue 목록 되살리기", () => {
     const second = openQueue();
     const result = waitForFinal(second, next.id!);
     second.restore();
+    // 일시정지한 채로 껐으므로 다시 시작해야 이어서 한다.
+    expect(second.isPaused()).toBe(true);
+    second.resume();
     expect(second.listJobs()[0]).toMatchObject({ id: gone.id, state: "failed" });
     expect((await result).error).toContain("찾을 수 없습니다");
   });
@@ -900,16 +902,88 @@ describe("JobQueue 목록 되살리기", () => {
   it("되살리기 전에는 저장된 목록을 덮어쓰지 않는다", async () => {
     const store = new QueueStore(logsDir);
     const partial = makeJob(writeInput("RI.MOV"), "_ffp");
-    store.save([
-      {
-        id: partial.id!,
-        inputPath: partial.inputPath!,
-        encodeOptions: partial.encodeOptions!,
-        createdAt: 1,
-        state: "queued"
-      }
-    ]);
+    const stored: StoredJob = {
+      id: partial.id!,
+      inputPath: partial.inputPath!,
+      encodeOptions: partial.encodeOptions!,
+      createdAt: 1,
+      state: "queued"
+    };
+    store.save({ jobs: [stored], paused: false });
     await openQueue().shutdown(100);
-    expect(store.load()).toHaveLength(1);
+    expect(store.load().jobs).toHaveLength(1);
+  });
+});
+
+describe("JobQueue 일시정지 알림·재시도", () => {
+  const writeInput = (name: string) => {
+    const input = path.join(workDir, name);
+    fs.writeFileSync(input, ORIGINAL);
+    return input;
+  };
+
+  it("일시정지가 바뀔 때만 알린다", () => {
+    const queue = newQueue();
+    const events: boolean[] = [];
+    queue.on("paused", (paused) => events.push(paused));
+    queue.resume();
+    queue.pause();
+    queue.pause();
+    expect(queue.isPaused()).toBe(true);
+    queue.resume();
+    expect(events).toEqual([true, false]);
+  });
+
+  it("실패한 작업을 다시 넣으면 대기 목록 끝에서 새로 시작한다", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queue = newQueue();
+    const missing = path.join(workDir, "TA.MOV");
+    const partial = makeJob(missing, "_ffp");
+    const failed = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    expect((await failed).state).toBe("failed");
+
+    queue.pause();
+    const other = makeJob(writeInput("TB.MOV"), "_ffp");
+    queue.enqueue(other);
+    writeInput("TA.MOV");
+    expect(queue.retry(partial.id!)).toBe(true);
+    const [first, second] = queue.listJobs();
+    expect(first?.id).toBe(other.id);
+    expect(second).toMatchObject({ id: partial.id, state: "queued", progress: { percent: 0 } });
+    expect(second?.error).toBeUndefined();
+
+    const done = waitForFinal(queue, partial.id!);
+    queue.resume();
+    expect((await done).result?.kind).toBe("encoded");
+  });
+
+  it("취소한 작업도 다시 할 수 있고, 지난 결과는 지운다", async () => {
+    process.env.FFMPEG_SLEEP = "30";
+    const queue = newQueue();
+    const partial = makeJob(writeInput("TC.MOV"), "_ffp");
+    const running = waitForState(queue, partial.id!, "running");
+    const canceled = waitForFinal(queue, partial.id!);
+    queue.enqueue(partial);
+    await running;
+    queue.cancel(partial.id!);
+    expect((await canceled).plan).toBeDefined();
+    await new Promise((r) => setTimeout(r, 0));
+
+    delete process.env.FFMPEG_SLEEP;
+    const done = waitForFinal(queue, partial.id!);
+    queue.pause();
+    queue.retry(partial.id!);
+    expect(queue.listJobs()[0]?.plan).toBeUndefined();
+    queue.resume();
+    expect((await done).state).toBe("done");
+  });
+
+  it("끝난 작업과 모르는 작업은 다시 넣지 않는다", async () => {
+    const queue = newQueue();
+    const job = await runOne(queue, writeInput("TD.MOV"));
+    expect(queue.retry(job.id)).toBe(true);
+    expect(queue.listJobs()[0]?.state).toBe("done");
+    expect(queue.retry("unknown")).toBe(false);
   });
 });

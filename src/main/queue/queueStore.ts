@@ -21,6 +21,12 @@ export interface StoredJob {
   error?: string;
 }
 
+export interface StoredQueue {
+  jobs: StoredJob[];
+  /** 일시정지한 채로 껐으면 다음에도 멈춘 채로 연다. */
+  paused: boolean;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -37,10 +43,14 @@ export const isOwnTempPath = (tempPath: unknown, inputPath: string): tempPath is
   !isSamePath(tempPath, inputPath);
 
 /** 파일 내용을 검사한다. 잘못된 작업은 버리고 나머지는 살린다. */
-export const parseStoredQueue = (raw: unknown): StoredJob[] => {
-  if (!isRecord(raw) || !Array.isArray(raw.jobs)) return [];
+export const parseStoredQueue = (raw: unknown): StoredQueue => {
+  if (!isRecord(raw) || !Array.isArray(raw.jobs)) return { jobs: [], paused: false };
+  return { jobs: parseStoredJobs(raw.jobs), paused: raw.paused === true };
+};
+
+const parseStoredJobs = (items: unknown[]): StoredJob[] => {
   const seen = new Set<string>();
-  return raw.jobs.flatMap((item: unknown): StoredJob[] => {
+  return items.flatMap((item: unknown): StoredJob[] => {
     if (!isRecord(item)) return [];
     try {
       const { id, inputPath, encodeOptions } = parseAddJobRequest(item);
@@ -74,7 +84,8 @@ export class QueueStore {
     this.filePath = path.join(baseDir, QUEUE_FILE_NAME);
   }
 
-  load(): StoredJob[] {
+  load(): StoredQueue {
+    const empty = { jobs: [], paused: false };
     let content: string;
     try {
       content = fs.readFileSync(this.filePath, "utf8");
@@ -82,7 +93,7 @@ export class QueueStore {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         console.error("[queue] 저장된 목록을 읽지 못했다", error);
       }
-      return [];
+      return empty;
     }
     try {
       return parseStoredQueue(JSON.parse(content));
@@ -90,15 +101,15 @@ export class QueueStore {
       // 깨진 파일은 덮어쓰지 않게 이름을 바꿔 둔다.
       console.error("[queue] 저장된 목록이 깨져 있다", error);
       fs.renameSync(this.filePath, `${this.filePath}.broken`);
-      return [];
+      return empty;
     }
   }
 
   /** 임시 파일에 쓴 뒤 이름을 바꾼다. 쓰는 중에 꺼져도 이전 목록이 남는다. */
-  save(jobs: StoredJob[]) {
+  save(queue: StoredQueue) {
     const tmp = `${this.filePath}.tmp`;
     try {
-      fs.writeFileSync(tmp, JSON.stringify({ version: FILE_VERSION, jobs }, null, 2), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify({ version: FILE_VERSION, ...queue }, null, 2), "utf8");
       fs.renameSync(tmp, this.filePath);
     } catch (error) {
       // 저장하지 못해도 인코딩은 계속한다.

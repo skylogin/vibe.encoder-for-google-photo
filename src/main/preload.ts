@@ -15,6 +15,8 @@ const IpcChannel: typeof IpcChannelMap = {
   add: "queue:add",
   pause: "queue:pause",
   resume: "queue:resume",
+  isPaused: "queue:isPaused",
+  retry: "queue:retry",
   setConcurrency: "queue:setConcurrency",
   cancel: "queue:cancel",
   delete: "queue:delete",
@@ -29,7 +31,8 @@ const IpcChannel: typeof IpcChannelMap = {
   setEncodeOptions: "config:setEncodeOptions",
   progressEvent: "job:progress",
   statusEvent: "job:status",
-  logEvent: "job:log"
+  logEvent: "job:log",
+  pausedEvent: "queue:paused"
 };
 
 /** 이벤트를 구독하고, 구독을 끊는 함수를 돌려준다. */
@@ -52,6 +55,8 @@ const api: EncoderApi = {
     ipcRenderer.invoke(IpcChannel.compareMetadata, sourcePath, encodedPath),
   startQueue: () => ipcRenderer.invoke(IpcChannel.resume),
   pauseQueue: () => ipcRenderer.invoke(IpcChannel.pause),
+  isPaused: () => ipcRenderer.invoke(IpcChannel.isPaused),
+  retryJob: (jobId) => ipcRenderer.invoke(IpcChannel.retry, jobId),
   reorderQueue: (ids) => ipcRenderer.invoke(IpcChannel.reorder, ids),
   startJob: (jobId) => ipcRenderer.invoke(IpcChannel.startJob, jobId),
   listJobs: () => ipcRenderer.invoke(IpcChannel.list),
@@ -60,7 +65,8 @@ const api: EncoderApi = {
   setEncodeOptions: (options) => ipcRenderer.invoke(IpcChannel.setEncodeOptions, options),
   onProgress: (listener) => subscribe<JobProgressEvent>(IpcChannel.progressEvent, listener),
   onStatus: (listener) => subscribe<JobStatusEvent>(IpcChannel.statusEvent, listener),
-  onLog: (listener) => subscribe<JobLogEvent>(IpcChannel.logEvent, listener)
+  onLog: (listener) => subscribe<JobLogEvent>(IpcChannel.logEvent, listener),
+  onPaused: (listener) => subscribe<boolean>(IpcChannel.pausedEvent, listener)
 };
 
 contextBridge.exposeInMainWorld("encoderApi", api);

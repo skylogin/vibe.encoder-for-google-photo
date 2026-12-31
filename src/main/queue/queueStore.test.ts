@@ -32,7 +32,7 @@ describe("isOwnTempPath", () => {
 describe("parseStoredQueue", () => {
   it("잘못된 작업은 버리고 나머지는 살린다", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const jobs = parseStoredQueue({
+    const { jobs } = parseStoredQueue({
       jobs: [
         stored(),
         stored(),
@@ -48,8 +48,11 @@ describe("parseStoredQueue", () => {
   });
 
   it("형식이 다르면 빈 목록이다", () => {
-    expect(parseStoredQueue(null)).toEqual([]);
-    expect(parseStoredQueue({ jobs: "x" })).toEqual([]);
+    const empty = { jobs: [], paused: false };
+    expect(parseStoredQueue(null)).toEqual(empty);
+    expect(parseStoredQueue({ jobs: "x" })).toEqual(empty);
+    // 일시정지 값이 없는 예전 파일도 읽는다.
+    expect(parseStoredQueue({ jobs: [] })).toEqual(empty);
   });
 });
 
@@ -65,17 +68,17 @@ describe("QueueStore", () => {
 
   it("저장한 목록을 그대로 읽는다", () => {
     const store = new QueueStore(dir);
-    expect(store.load()).toEqual([]);
+    expect(store.load()).toEqual({ jobs: [], paused: false });
     const jobs = [stored({ interrupted: true, tempPath: temp }), stored({ id: "job-2", state: "failed", error: "E" })];
-    store.save(jobs);
-    expect(new QueueStore(dir).load()).toEqual(jobs);
+    store.save({ jobs, paused: true });
+    expect(new QueueStore(dir).load()).toEqual({ jobs, paused: true });
     expect(fs.readdirSync(dir)).toEqual(["queue.json"]);
   });
 
   it("깨진 파일은 이름을 바꿔 남기고 빈 목록으로 시작한다", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     fs.writeFileSync(path.join(dir, "queue.json"), "{broken");
-    expect(new QueueStore(dir).load()).toEqual([]);
+    expect(new QueueStore(dir).load()).toEqual({ jobs: [], paused: false });
     expect(fs.readFileSync(path.join(dir, "queue.json.broken"), "utf8")).toBe("{broken");
   });
 });

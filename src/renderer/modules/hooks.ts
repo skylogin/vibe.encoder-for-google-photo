@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiJob, UiOptions } from "./types.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { mergeWithMainJobs } from "./jobList.js";
@@ -45,6 +45,32 @@ export const useRestoreJobs = (setJobs: (update: (prev: UiJob[]) => UiJob[]) => 
       active = false;
     };
   }, [setJobs]);
+};
+
+/** 일시정지 상태. main의 값을 따른다. 바꿀 때도 main에 요청하고 알림을 기다린다. */
+export const usePaused = () => {
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    const api = window.encoderApi;
+    if (!api) return;
+    let active = true;
+    const off = api.onPaused(setPaused);
+    api
+      .isPaused()
+      .then((value) => {
+        if (active) setPaused(value);
+      })
+      .catch((error: unknown) => console.warn("[queue] pause state failed", error));
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
+  const toggle = useCallback(() => {
+    const api = window.encoderApi;
+    void (paused ? api?.startQueue() : api?.pauseQueue());
+  }, [paused]);
+  return [paused, toggle] as const;
 };
 
 /**

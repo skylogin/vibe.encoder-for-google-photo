@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { KEPT_ORIGINAL_MESSAGE } from "../../common/sizeLimit.js";
-import { planTextOf } from "./jobText.js";
+import { pausedTextOf, planTextOf } from "./jobText.js";
 
 const encodeOptions = { ...DEFAULT_ENCODE_OPTIONS };
 const plan = {
@@ -9,6 +9,13 @@ const plan = {
   reason: "원본의 71%로 예상",
   candidate: { order: 3, label: "절약 설정(CRF 26)", overrides: { crf: 26 } }
 };
+
+describe("pausedTextOf", () => {
+  it("진행 중인 영상이 있으면 끝까지 한다고 알린다", () => {
+    expect(pausedTextOf(true)).toContain("끝까지");
+    expect(pausedTextOf(false)).not.toContain("끝까지");
+  });
+});
 
 describe("planTextOf", () => {
   it("고른 명령과 예상 크기를 보인다", () => {

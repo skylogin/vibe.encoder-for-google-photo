@@ -1,6 +1,12 @@
 import { isKeptOriginal, KEPT_ORIGINAL_MESSAGE } from "../../common/sizeLimit.js";
 import type { UiJob } from "./types.js";
 
+/** 일시정지했을 때 지금 영상과 다음 영상이 어떻게 되는지 알린다. */
+export const pausedTextOf = (hasActive: boolean): string =>
+  hasActive
+    ? "일시정지했습니다. 지금 진행 중인 영상은 끝까지 하고, 다음 영상은 시작하지 않습니다."
+    : "일시정지했습니다. 다시 시작을 누르면 대기 중인 영상부터 이어서 합니다.";
+
 /**
  * 어떤 명령을 골랐는지, 왜 원본을 유지했는지 한 줄로 만든다.
  * 수동 모드는 항상 옵션의 명령을 쓰므로 따로 보일 것이 없다.

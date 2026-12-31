@@ -28,6 +28,10 @@ export const registerQueueIpc = (ipcMain: IpcMain, queue: JobQueue, config: Conf
 
   ipcMain.handle(IpcChannel.pause, () => queue.pause());
   ipcMain.handle(IpcChannel.resume, () => queue.resume());
+  ipcMain.handle(IpcChannel.isPaused, () => queue.isPaused());
+  ipcMain.handle(IpcChannel.retry, (_event, raw: unknown) =>
+    queue.retry(parseString(raw, "작업 id", 64))
+  );
   ipcMain.handle(IpcChannel.setConcurrency, (_event, raw: unknown) => {
     if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 8) {
       throw new Error("동시 작업 수가 잘못되었습니다.");
