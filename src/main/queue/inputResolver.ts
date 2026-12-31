@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { classifyInput, type ResolvedInputs } from "../../common/inputFilter.js";
+import { buildOutputPath } from "../../common/outputPath.js";
 
 export interface ResolveInputOptions {
   postfix: string;
@@ -8,17 +9,27 @@ export interface ResolveInputOptions {
   maxDepth?: number;
   /** 너무 큰 폴더를 넣었을 때 멈추는 파일 수. */
   maxFiles?: number;
+  /** 지금 목록에서 기다리거나 인코딩하는 파일인지 본다. */
+  isQueued?: (filePath: string) => boolean;
 }
+
+/** 이 원본으로 만든 결과물이 옆에 있는지 본다. postfix가 없으면 원본과 이름이 같아 알 수 없다. */
+const hasOutput = async (filePath: string, postfix: string): Promise<boolean> => {
+  if (!postfix) return false;
+  const stat = await fs.promises.stat(buildOutputPath(filePath, postfix)).catch(() => null);
+  return stat?.isFile() === true && stat.size > 0;
+};
 
 /**
  * 드롭한 경로를 큐에 넣을 영상 파일 목록으로 바꾼다.
  * 1. 폴더면 안의 파일을 이름 순서로 찾는다. 하위 폴더는 파일 다음에 들어간다(maxDepth까지).
  * 2. 파일마다 classifyInput으로 넣을지 본다.
- * 3. 같은 파일이 두 번 나오면 한 번만 넣는다.
+ * 3. 이미 목록에 있거나 결과물이 옆에 있는 원본은 뺀다. 몇 시간 걸리는 인코딩을 두 번 하지 않는다.
+ * 4. 같은 파일이 두 번 나오면 한 번만 본다.
  */
 export const resolveInputs = async (
   inputs: string[],
-  { postfix, maxDepth = 3, maxFiles = 2000 }: ResolveInputOptions
+  { postfix, maxDepth = 3, maxFiles = 2000, isQueued = () => false }: ResolveInputOptions
 ): Promise<ResolvedInputs> => {
   const result: ResolvedInputs = { files: [], skipped: [] };
   const seen = new Set<string>();
@@ -54,6 +65,14 @@ export const resolveInputs = async (
     }
     if (seen.has(filePath)) return;
     seen.add(filePath);
+    if (isQueued(filePath)) {
+      result.skipped.push({ path: filePath, reason: "in-queue" });
+      return;
+    }
+    if (await hasOutput(filePath, postfix)) {
+      result.skipped.push({ path: filePath, reason: "converted" });
+      return;
+    }
     result.files.push(filePath);
   };
 

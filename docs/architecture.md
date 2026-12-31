@@ -22,6 +22,7 @@ Main (Electron)
 ```
 
 ### Data path (현재 구현)
+0) Renderer가 드롭한 경로를 `queue:resolveInputs`로 보내면 Main이 폴더를 펼치고 넣을 영상만 고른다(`inputResolver.ts`). 결과물이 옆에 있는 원본(`converted`)과 이미 기다리는 원본(`in-queue`)은 뺀다. 결과물은 원본 이름 + 지금 postfix로 찾는다.
 1) Renderer가 파일을 큐에 추가하면 Main이 출력 경로(postfix 유지) 계산 후 `queued`로 적재.
 2) 스케줄러가 자동으로 다음 `queued`를 `analyzing`으로 승격. canceling이면 중단 후 `canceled`.
    - 명령을 고르면 `running`이 된다. 맞는 명령이 없으면 인코딩하지 않고 원본을 유지한 채 `done`으로 끝낸다. 규칙은 아래 "명령 자동 선택"에 있다.
