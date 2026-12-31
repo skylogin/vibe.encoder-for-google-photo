@@ -3,6 +3,7 @@ import type { UiJob } from "./types.js";
 import { summarizeSkipped, VIDEO_EXTENSIONS } from "../../common/inputFilter.js";
 import { createQueuedJobs } from "./enqueue.js";
 import { mergeWithMainJobs } from "./jobList.js";
+import { isClearable } from "./jobText.js";
 import { reorderQueued } from "../../common/reorder.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
@@ -162,6 +163,18 @@ export const App = () => {
     setJobs((prev) => prev.filter((j) => j.id !== id));
   }, []);
 
+  const clearFinished = useCallback(() => {
+    jobs.filter(isClearable).forEach((j) => window.encoderApi?.deleteJob(j.id));
+    setJobs((prev) => prev.filter((j) => !isClearable(j)));
+  }, [jobs]);
+
+  const revealJob = useCallback(async (id: string) => {
+    const found = await window.encoderApi?.revealJob(id);
+    if (found !== false) return;
+    setConverted(NO_FILES);
+    setInputNotice("파일을 찾을 수 없습니다. 옮겼거나 지웠을 수 있습니다.");
+  }, []);
+
   const cancelJob = useCallback((id: string) => {
     window.encoderApi?.cancelJob(id);
   }, []);
@@ -203,9 +216,13 @@ export const App = () => {
     <div className="h-screen max-h-screen overflow-hidden bg-slate-950 text-slate-100 font-sans p-6 flex flex-col">
       <HeaderBar onOpenOptions={() => setOptionsOpen(true)} />
 
-      <div className="grid gap-4 flex-1" style={{ gridTemplateRows: "auto 1fr" }}>
+      <div className="grid gap-4 flex-1 min-h-0" style={{ gridTemplateRows: "auto minmax(0, 1fr)" }}>
         <div className="flex flex-col gap-2">
-          <DropZone onFiles={(files) => void handleFiles(files)} onAttach={onAttachClick} />
+          <DropZone
+            compact={jobs.length > 0}
+            onFiles={(files) => void handleFiles(files)}
+            onAttach={onAttachClick}
+          />
           {missingTools && (
             <p className="text-xs text-rose-300 select-text" role="alert">
               {missingTools}
@@ -251,7 +268,9 @@ export const App = () => {
             onDelete={deleteJob}
             onShowMetadata={showMetadata}
             onCompare={openDiff}
+            onReveal={revealJob}
             onReorder={reorder}
+            onClearFinished={clearFinished}
           />
         </div>
       </div>

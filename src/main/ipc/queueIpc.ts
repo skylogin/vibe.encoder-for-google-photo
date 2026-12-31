@@ -23,7 +23,9 @@ export const registerQueueIpc = (
   ipcMain: IpcMain,
   queue: JobQueue,
   config: ConfigManager,
-  missingTools: ToolName[]
+  missingTools: ToolName[],
+  /** Finder에서 파일을 보인다. */
+  showInFolder: (filePath: string) => void
 ) => {
   ipcMain.handle(IpcChannel.add, (_event, raw: unknown) => {
     const request = parseAddJobRequest(raw);
@@ -75,6 +77,12 @@ export const registerQueueIpc = (
     const postfix = typeof rawPostfix === "string" ? sanitizePostfix(rawPostfix) : "";
     const pending = queue.pendingInputs();
     return resolveInputs(paths, { postfix, isQueued: (filePath) => pending.has(pathKey(filePath)) });
+  });
+  // 경로는 화면에서 받지 않는다. 목록에 있는 작업의 파일만 보인다.
+  ipcMain.handle(IpcChannel.reveal, (_event, raw: unknown) => {
+    const filePath = queue.fileToReveal(parseString(raw, "작업 id", 64));
+    if (filePath) showInFolder(filePath);
+    return filePath !== null;
   });
   ipcMain.handle(IpcChannel.getMissingTools, () => missingTools);
   ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());

@@ -783,6 +783,14 @@ export class JobQueue extends EventEmitter {
     }
   }
 
+  /** Finder에서 보일 파일. 결과물이 있으면 결과물, 없으면 원본이다. 둘 다 없으면 null이다. */
+  fileToReveal(jobId: string): string | null {
+    const job = this.jobs.find((j) => j.id === jobId);
+    if (!job) return null;
+    const output = job.state === "done" ? job.outputPath : "";
+    return [output, job.inputPath].find((p) => p && fs.existsSync(p)) ?? null;
+  }
+
   /** 화면에 보낼 작업 목록. 로그 줄은 빼고 큐 순서대로 돌려준다. */
   listJobs(): JobStatusEvent[] {
     return this.jobs.map(({ logs: _logs, ...rest }) => ({ ...rest }));

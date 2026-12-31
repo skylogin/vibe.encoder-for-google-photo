@@ -4,7 +4,8 @@ import {
   dialog,
   ipcMain,
   Notification,
-  powerSaveBlocker
+  powerSaveBlocker,
+  shell
 } from "electron";
 import type { BrowserWindow } from "electron";
 import path from "node:path";
@@ -67,7 +68,9 @@ const createWindow = async () => {
   const window = new ElectronBrowserWindow({
     width: 1200,
     height: 1000,
-    minHeight: 860,
+    // 13인치 노트북에서도 창 전체가 화면 안에 들어온다.
+    minWidth: 860,
+    minHeight: 600,
     backgroundColor: "#0f172a",
     webPreferences: {
       // Preload is compiled to JS in dist/main/main
@@ -144,7 +147,7 @@ const showDockProgress = () => {
 
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
-  registerQueueIpc(ipcMain, queue, config, tools.missing);
+  registerQueueIpc(ipcMain, queue, config, tools.missing, (filePath) => shell.showItemInFolder(filePath));
   queue.on("progress", (job, progress) => {
     sendToWindow(mainWindow, IpcChannel.progressEvent, { id: job.id, progress });
     showDockProgress();

@@ -14,7 +14,7 @@ export const HeaderBar = ({ onOpenOptions }: HeaderBarProps) => {
         <div>
           <h1 className="text-xl font-semibold">Encoder for Google Photo</h1>
           <p className="text-xs text-slate-400">
-            HEVC/HDR10 transcoder · Metadata clone · Queue based
+            아이폰 영상의 화질과 촬영 정보를 지키면서 용량을 줄입니다
           </p>
         </div>
       </div>

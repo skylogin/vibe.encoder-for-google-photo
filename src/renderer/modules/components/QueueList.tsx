@@ -4,8 +4,8 @@ import { ProgressBar } from "./ProgressBar.js";
 import { isKeptOriginal } from "../../../common/sizeLimit.js";
 import { estimateRemainingMs, formatDuration } from "../../../common/timeEstimate.js";
 import { savingTextOf, totalSavingText } from "../../../common/savings.js";
-import { pausedTextOf, planTextOf } from "../jobText.js";
-import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks, Pause, Play, RotateCcw } from "lucide-react";
+import { isClearable, pausedTextOf, planTextOf, STATE_LABEL } from "../jobText.js";
+import { FileText, FolderOpen, Info, ListChecks, Pause, Play, RotateCcw, Trash2, X } from "lucide-react";
 
 const stateColor: Record<string, string> = {
   queued: "text-amber-300 bg-amber-400/10 border-amber-500/30",
@@ -15,7 +15,8 @@ const stateColor: Record<string, string> = {
   verifying: "text-blue-300 bg-blue-400/10 border-blue-500/30",
   done: "text-emerald-200 bg-emerald-500/10 border-emerald-500/40",
   failed: "text-rose-200 bg-rose-500/10 border-rose-500/40",
-  canceled: "text-slate-400 bg-slate-700/30 border-slate-600/40"
+  canceled: "text-slate-400 bg-slate-700/30 border-slate-600/40",
+  canceling: "text-slate-300 bg-slate-700/30 border-slate-600/40"
 };
 
 export const QueueList = ({
@@ -28,7 +29,9 @@ export const QueueList = ({
   onDelete,
   onShowMetadata,
   onCompare,
-  onReorder
+  onReveal,
+  onReorder,
+  onClearFinished
 }: {
   jobs: UiJob[];
   paused: boolean;
@@ -39,13 +42,15 @@ export const QueueList = ({
   onDelete?: (id: string) => void;
   onShowMetadata?: (path: string) => void;
   onCompare?: (job: UiJob) => void;
+  onReveal?: (id: string) => void;
   onReorder?: (ids: string[]) => void;
+  onClearFinished: () => void;
 }) => {
   const hasActive = jobs.some((j) =>
     ["analyzing", "running", "postprocess", "verifying", "canceling"].includes(j.state)
   );
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
-  const statusLabel = hasActive ? "진행중" : paused ? "일시정지" : allDone ? "완료" : "대기중";
+  const statusLabel = hasActive ? "진행 중" : paused ? "일시정지" : allDone ? "완료" : "대기 중";
   const totalSaving = totalSavingText(jobs);
   // 대기 중인 영상이 없으면 영상 옆의 남은 시간과 같아서 보이지 않는다. 멈춘 동안은 알 수 없다.
   const remainingMs =
@@ -59,19 +64,16 @@ export const QueueList = ({
   const queuedOrder = useMemo(() => (queuedKey ? queuedKey.split("\u0000") : []), [queuedKey]);
 
   return (
-    <section className="border border-slate-800 rounded-2xl bg-slate-900/80 shadow-lg shadow-slate-900/40 w-full overflow-visible flex flex-col h-[60vh]">
-      <div className="px-5 py-3 border-b border-slate-800 flex justify-between items-center">
+    <section className="border border-slate-800 rounded-2xl bg-slate-900/80 shadow-lg shadow-slate-900/40 w-full overflow-visible flex flex-col h-full min-h-0">
+      <div className="px-5 py-3 border-b border-slate-800 flex flex-wrap justify-between items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-slate-200 inline-flex items-center gap-2">
             <ListChecks size={14} />
             대기 큐
           </span>
-          <span className="text-xs text-slate-500 ml-2 inline-flex items-center gap-1">
-            <ArrowUpDown size={12} />
-            [{statusLabel}]
-          </span>
+          <span className="text-xs text-slate-500">{statusLabel}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {remainingMs !== null && (
             <span
               className="text-xs text-sky-300"
@@ -81,7 +83,17 @@ export const QueueList = ({
             </span>
           )}
           {totalSaving && <span className="text-xs text-emerald-300">{totalSaving}</span>}
-          <span className="text-xs text-slate-400">{jobs.length} files</span>
+          <span className="text-xs text-slate-400">영상 {jobs.length}개</span>
+          <button
+            type="button"
+            className="text-xs px-3 py-1 rounded-lg border border-slate-700 text-slate-300 hover:border-slate-500 inline-flex items-center gap-1 transition disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={onClearFinished}
+            disabled={!jobs.some(isClearable)}
+            title="완료하거나 취소한 항목을 목록에서만 지웁니다. 영상 파일은 그대로 둡니다"
+          >
+            <Trash2 size={12} />
+            끝난 항목 지우기
+          </button>
           <button
             type="button"
             className={`text-xs px-3 py-1 rounded-lg border inline-flex items-center gap-1 transition ${
@@ -102,7 +114,7 @@ export const QueueList = ({
           {pausedTextOf(hasActive)}
         </p>
       )}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-800">
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800">
         {jobs.length === 0 && (
           <div className="p-6 text-sm text-slate-500 flex items-center gap-3">
             <div className="h-9 w-9 rounded-lg border border-slate-800 flex items-center justify-center text-slate-500">
@@ -120,6 +132,7 @@ export const QueueList = ({
             onDelete={onDelete}
             onShowMetadata={onShowMetadata}
             onCompare={onCompare}
+            onReveal={onReveal}
             onRetry={onRetry}
             onReorder={onReorder}
             queuedOrder={queuedOrder}
@@ -138,6 +151,7 @@ const QueueRow = memo(function QueueRow({
   onDelete,
   onShowMetadata,
   onCompare,
+  onReveal,
   onRetry,
   onReorder,
   queuedOrder
@@ -148,6 +162,7 @@ const QueueRow = memo(function QueueRow({
   onDelete?: (id: string) => void;
   onShowMetadata?: (path: string) => void;
   onCompare?: (job: UiJob) => void;
+  onReveal?: (id: string) => void;
   onRetry?: (job: UiJob) => void;
   onReorder?: (ids: string[]) => void;
   queuedOrder: string[];
@@ -172,29 +187,29 @@ const QueueRow = memo(function QueueRow({
       <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-100 truncate max-w-[360px]">
+            <span className="font-semibold text-slate-100 truncate">
               {job.displayName}
             </span>
-            <span className={`text-[11px] px-2 py-0.5 rounded-full border ${stateStyle}`}>
-              {kept ? "원본 유지" : job.state}
+            <span className={`text-[11px] px-2 py-0.5 rounded-full border whitespace-nowrap ${stateStyle}`}>
+              {kept ? "원본 유지" : STATE_LABEL[job.state]}
             </span>
           </div>
-          <div className="text-xs text-slate-500 truncate max-w-[420px]">
+          <div className="text-xs text-slate-500 truncate">
             {job.inputPath}
           </div>
           {planText && (
-            <div className="text-xs text-slate-400 truncate max-w-[420px]" title={planText}>
+            <div className="text-xs text-slate-400 truncate" title={planText}>
               {planText}
             </div>
           )}
           {savingText && <div className="text-xs text-emerald-300">{savingText}</div>}
           {job.state === "failed" && job.error && (
-            <div className="text-xs text-rose-300 truncate max-w-[420px]" title={job.error}>
+            <div className="text-xs text-rose-300 truncate" title={job.error}>
               {job.error}
             </div>
           )}
           {job.warnings?.map((warning) => (
-            <div key={warning} className="text-xs text-amber-300 truncate max-w-[420px]" title={warning}>
+            <div key={warning} className="text-xs text-amber-300 truncate" title={warning}>
               주의: {warning}
             </div>
           ))}
@@ -212,6 +227,7 @@ const QueueRow = memo(function QueueRow({
             onDelete,
             onShowMetadata,
             onCompare,
+            onReveal,
             onRetry
           })}
         </div>
@@ -228,6 +244,7 @@ const renderActions = (
     onDelete?: (id: string) => void;
     onShowMetadata?: (path: string) => void;
     onCompare?: (job: UiJob) => void;
+    onReveal?: (id: string) => void;
     onRetry?: (job: UiJob) => void;
   }
 ) => {
@@ -283,10 +300,10 @@ const renderActions = (
     <IconButton
       key="delete"
       className={`${btnClass} border-slate-700 text-slate-300 hover:border-slate-500`}
-      label="삭제"
+      label="목록에서 지우기"
       onClick={() => handlers.onDelete?.(job.id)}
       disabled={job.state === "canceling"}
-      icon={<LogOut size={14} />}
+      icon={<Trash2 size={14} />}
     />
   );
   const compareBtn =
@@ -299,6 +316,16 @@ const renderActions = (
         icon={<FileText size={14} />}
       />
     ) : null;
+
+  const revealBtn = handlers.onReveal && (
+    <IconButton
+      key="reveal"
+      className={`${btnClass} border-slate-700 text-slate-300 hover:border-slate-500`}
+      label={hasOutput ? "결과물 위치 열기" : "원본 위치 열기"}
+      onClick={() => handlers.onReveal?.(job.id)}
+      icon={<FolderOpen size={14} />}
+    />
+  );
 
   const retryBtn = handlers.onRetry && (
     <IconButton
@@ -313,6 +340,7 @@ const renderActions = (
   if (job.state === "canceled" || job.state === "failed")
     return (
       <>
+        {revealBtn}
         {metaBtn}
         {logBtn}
         {retryBtn}
@@ -336,6 +364,7 @@ const renderActions = (
     );
   return (
     <>
+      {revealBtn}
       {metaBtn}
       {resultMetaBtn}
       {compareBtn}
