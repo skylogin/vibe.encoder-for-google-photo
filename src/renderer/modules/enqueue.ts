@@ -3,7 +3,12 @@ import type { UiJob, UiOptions } from "./types.js";
 import { fileNameOf } from "./jobList.js";
 
 /** 고른 경로마다 대기 작업을 하나씩 만든다. */
-export const createQueuedJobs = (paths: string[], options: UiOptions, now = Date.now()): UiJob[] =>
+export const createQueuedJobs = (
+  paths: string[],
+  options: UiOptions,
+  sizes: Readonly<Record<string, number>> = {},
+  now = Date.now()
+): UiJob[] =>
   paths.map((inputPath) => ({
     id: crypto.randomUUID(),
     inputPath,
@@ -12,6 +17,7 @@ export const createQueuedJobs = (paths: string[], options: UiOptions, now = Date
     displayName: fileNameOf(inputPath),
     createdAt: now,
     updatedAt: now,
+    inputBytes: sizes[inputPath],
     state: "queued",
     progress: { percent: 0, outTimeMs: 0 },
     encodeOptions: { ...options }

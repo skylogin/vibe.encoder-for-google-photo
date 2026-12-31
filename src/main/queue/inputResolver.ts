@@ -31,7 +31,7 @@ export const resolveInputs = async (
   inputs: string[],
   { postfix, maxDepth = 3, maxFiles = 2000, isQueued = () => false }: ResolveInputOptions
 ): Promise<ResolvedInputs> => {
-  const result: ResolvedInputs = { files: [], skipped: [] };
+  const result: ResolvedInputs = { files: [], skipped: [], sizes: {} };
   const seen = new Set<string>();
 
   const visit = async (filePath: string, depth: number): Promise<void> => {
@@ -69,6 +69,7 @@ export const resolveInputs = async (
       result.skipped.push({ path: filePath, reason: "in-queue" });
       return;
     }
+    result.sizes[filePath] = stat.size;
     if (await hasOutput(filePath, postfix)) {
       result.skipped.push({ path: filePath, reason: "converted" });
       return;

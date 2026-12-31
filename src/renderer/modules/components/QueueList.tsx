@@ -2,6 +2,7 @@ import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
 import { isKeptOriginal } from "../../../common/sizeLimit.js";
+import { estimateRemainingMs, formatDuration } from "../../../common/timeEstimate.js";
 import { savingTextOf, totalSavingText } from "../../../common/savings.js";
 import { pausedTextOf, planTextOf } from "../jobText.js";
 import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks, Pause, Play, RotateCcw } from "lucide-react";
@@ -46,6 +47,9 @@ export const QueueList = ({
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
   const statusLabel = hasActive ? "진행중" : paused ? "일시정지" : allDone ? "완료" : "대기중";
   const totalSaving = totalSavingText(jobs);
+  // 대기 중인 영상이 없으면 영상 옆의 남은 시간과 같아서 보이지 않는다. 멈춘 동안은 알 수 없다.
+  const remainingMs =
+    !paused && jobs.some((j) => j.state === "queued") ? estimateRemainingMs(jobs, Date.now()) : null;
   // 대기 순서는 목록 전체에서 한 번만 계산한다.
   // 진행률만 바뀌면 같은 배열을 유지해 행이 다시 그려지지 않게 한다.
   const queuedKey = jobs
@@ -68,6 +72,14 @@ export const QueueList = ({
           </span>
         </div>
         <div className="flex items-center gap-3">
+          {remainingMs !== null && (
+            <span
+              className="text-xs text-sky-300"
+              title="지금까지 걸린 시간과 남은 영상의 크기로 어림한 값입니다"
+            >
+              전체 약 {formatDuration(remainingMs)} 남음
+            </span>
+          )}
           {totalSaving && <span className="text-xs text-emerald-300">{totalSaving}</span>}
           <span className="text-xs text-slate-400">{jobs.length} files</span>
           <button
@@ -190,7 +202,7 @@ const QueueRow = memo(function QueueRow({
         <div className="w-56 flex-shrink-0">
           <ProgressBar percent={percent} />
           <div className="text-[11px] text-slate-500 text-right mt-1">
-            {percent.toFixed(1)}% {etaMs !== undefined ? `· 남은시간 ${formatEta(etaMs)}` : ""}
+            {percent.toFixed(1)}% {etaMs !== undefined ? `· ${formatDuration(etaMs)} 남음` : ""}
           </div>
         </div>
         <div className="flex items-center gap-2 overflow-visible flex-wrap justify-end flex-shrink-0 w-[260px] max-w-full">
@@ -207,13 +219,6 @@ const QueueRow = memo(function QueueRow({
     </div>
   );
 });
-
-const formatEta = (etaMs: number) => {
-  const totalSec = Math.round(etaMs / 1000);
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return `${min}:${sec.toString().padStart(2, "0")}`;
-};
 
 const renderActions = (
   job: UiJob,

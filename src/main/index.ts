@@ -1,4 +1,11 @@
-import { app, BrowserWindow as ElectronBrowserWindow, dialog, ipcMain, powerSaveBlocker } from "electron";
+import {
+  app,
+  BrowserWindow as ElectronBrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  powerSaveBlocker
+} from "electron";
 import type { BrowserWindow } from "electron";
 import path from "node:path";
 import fs from "node:fs";
@@ -8,10 +15,14 @@ import { registerQueueIpc } from "./ipc/queueIpc.js";
 import { ConfigManager } from "./config/configManager.js";
 import { findTools } from "./tools/toolFinder.js";
 import { PowerGuard } from "./power/powerGuard.js";
+import { BatchTracker, type BatchSummary } from "./notify/batchTracker.js";
 import { sendToWindow } from "./window/sendToWindow.js";
 import { IpcChannel, type JobStatusEvent } from "../common/ipc.js";
 
 let mainWindow: BrowserWindow | null = null;
+/** 앱 종료 처리를 시작했는지, 끝냈는지. */
+let shutdownStarted = false;
+let shutdownDone = false;
 
 /**
  * 앱은 하나만 띄운다. 둘이 같은 작업 목록을 되살리면 같은 영상을 두 번 인코딩하고,
@@ -100,17 +111,53 @@ const createWindow = async () => {
   }
 };
 
+/** 창을 앞으로 가져온다. 닫혀 있으면 새로 연다. */
+const showWindow = () => {
+  if (!mainWindow) {
+    void createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+};
+
+const batch = new BatchTracker();
+/** 사라지면 눌러도 창이 열리지 않으므로 마지막 알림을 붙잡아 둔다. */
+let finishNotice: Notification | null = null;
+
+/** 모두 끝났다고 알린다. 앱을 보고 있으면 알리지 않는다. */
+const notifyFinished = ({ title, body }: BatchSummary) => {
+  if (mainWindow?.isFocused()) return;
+  // 알림을 꺼 두었거나 뜨지 않아도 알 수 있게 Dock 아이콘도 한 번 튄다.
+  app.dock?.bounce("informational");
+  if (!Notification.isSupported()) return;
+  finishNotice = new Notification({ title, body });
+  finishNotice.on("click", showWindow);
+  finishNotice.show();
+};
+
+/** Dock 아이콘에 전체 진행률을 보인다. 진행 중인 영상이 없으면 지운다. */
+const showDockProgress = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setProgressBar(batch.progress(queue.listJobs()) ?? -1);
+};
+
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
   registerQueueIpc(ipcMain, queue, config, tools.missing);
   queue.on("progress", (job, progress) => {
     sendToWindow(mainWindow, IpcChannel.progressEvent, { id: job.id, progress });
+    showDockProgress();
   });
   queue.on("status", (job) => {
     // 로그는 job:log로 따로 보낸다. 상태 이벤트에는 넣지 않는다.
     const { logs: _logs, ...statusPayload } = job;
     const payload: JobStatusEvent = statusPayload;
     sendToWindow(mainWindow, IpcChannel.statusEvent, payload);
+    const summary = batch.onStatus(job, queue.listJobs());
+    showDockProgress();
+    // 앱을 끄면서 멈춘 작업은 끝난 것이 아니다.
+    if (summary && !shutdownStarted) notifyFinished(summary);
   });
   queue.on("log", (job, message) => {
     sendToWindow(mainWindow, IpcChannel.logEvent, { id: job.id, message });
@@ -121,14 +168,7 @@ app.whenReady().then(async () => {
   await createWindow();
 
   // 앱을 한 번 더 열면 새로 띄우지 않고 이 창을 앞으로 가져온다.
-  app.on("second-instance", () => {
-    if (!mainWindow) {
-      void createWindow();
-      return;
-    }
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  });
+  app.on("second-instance", showWindow);
 
   app.on("activate", () => {
     if (ElectronBrowserWindow.getAllWindows().length === 0) {
@@ -149,8 +189,6 @@ app.on("window-all-closed", () => {
  * 2. 종료하면 ffmpeg·exiftool을 멈추고 임시 파일을 지운 뒤 끝낸다.
  * 이렇게 하지 않으면 앱이 꺼진 뒤에도 ffmpeg가 계속 돌고 .encoding 파일이 남는다.
  */
-let shutdownDone = false;
-let shutdownStarted = false;
 app.on("before-quit", (event) => {
   if (shutdownDone) return;
   event.preventDefault();

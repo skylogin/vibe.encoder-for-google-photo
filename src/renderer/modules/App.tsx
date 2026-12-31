@@ -24,6 +24,8 @@ import { MetadataLayer } from "./components/MetadataLayer.js";
 import { MetadataDiffLayer } from "./components/MetadataDiffLayer.js";
 import { LogLayer } from "./components/LogLayer.js";
 
+const NO_FILES: { paths: string[]; sizes: Record<string, number> } = { paths: [], sizes: {} };
+
 export const App = () => {
   const [jobs, setJobs] = useState<UiJob[]>([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -63,7 +65,7 @@ export const App = () => {
 
   const [inputNotice, setInputNotice] = useState<string | null>(null);
   /** 결과물이 있어서 뺀 원본. 사용자가 원하면 다시 넣는다. */
-  const [convertedPaths, setConvertedPaths] = useState<string[]>([]);
+  const [converted, setConverted] = useState(NO_FILES);
 
   /** main에 작업 추가를 요청한다. main이 거부하면 화면에 실패로 표시한다. */
   const requestAdd = useCallback((job: UiJob) => {
@@ -95,6 +97,7 @@ export const App = () => {
     const unresolved = paths.filter((p) => !absolute.includes(p));
 
     let accepted = unresolved;
+    let sizes: Record<string, number> = {};
     try {
       // 폴더를 펼치고 영상이 아닌 파일·결과물·임시 파일을 뺀다.
       const resolved = absolute.length
@@ -102,7 +105,11 @@ export const App = () => {
         : undefined;
       accepted = [...(resolved?.files ?? absolute), ...unresolved];
       const skipped = resolved?.skipped ?? [];
-      setConvertedPaths(skipped.filter((s) => s.reason === "converted").map((s) => s.path));
+      sizes = resolved?.sizes ?? {};
+      setConverted({
+        paths: skipped.filter((s) => s.reason === "converted").map((s) => s.path),
+        sizes
+      });
       setInputNotice(
         skipped.length
           ? `${skipped.length}개는 넣지 않았습니다: ${summarizeSkipped(skipped)}`
@@ -115,14 +122,14 @@ export const App = () => {
       console.warn("[input] resolveInputs 실패", error);
       accepted = paths;
       setInputNotice(null);
-      setConvertedPaths([]);
+      setConverted(NO_FILES);
     }
-    enqueue(createQueuedJobs(accepted, options));
+    enqueue(createQueuedJobs(accepted, options, sizes));
   };
 
   const convertAgain = () => {
-    enqueue(createQueuedJobs(convertedPaths, options));
-    setConvertedPaths([]);
+    enqueue(createQueuedJobs(converted.paths, options, converted.sizes));
+    setConverted(NO_FILES);
     setInputNotice(null);
   };
 
@@ -207,14 +214,14 @@ export const App = () => {
           {inputNotice && (
             <p className="text-xs text-amber-300" role="status">
               {inputNotice}
-              {convertedPaths.length > 0 && (
+              {converted.paths.length > 0 && (
                 <button
                   type="button"
                   className="ml-2 underline underline-offset-2 hover:text-amber-200"
                   title="지금 옵션으로 새 결과물을 만듭니다. 이미 있는 결과물은 그대로 둡니다"
                   onClick={convertAgain}
                 >
-                  변환한 원본 {convertedPaths.length}개 다시 변환
+                  변환한 원본 {converted.paths.length}개 다시 변환
                 </button>
               )}
             </p>

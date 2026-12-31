@@ -19,6 +19,12 @@ export interface Job {
   state: JobState;
   error?: string;
   encodeOptions?: EncodeOptions;
+  /** 원본 크기(byte). 목록에 넣을 때 읽는다. 남은 시간과 전체 진행률에 쓴다. */
+  inputBytes?: number;
+  /** 분석을 시작한 시각(ms). */
+  startedAt?: number;
+  /** 분석부터 끝날 때까지 걸린 시간(ms). done일 때만 있다. */
+  elapsedMs?: number;
   progress?: ProgressSnapshot;
   logs?: string[];
   logPath?: string;
