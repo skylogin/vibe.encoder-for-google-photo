@@ -43,6 +43,7 @@ Notes
 - 스케줄러는 자동으로 `queued`를 `running`으로 승격하며, 완료/실패/취소 후 다음 대기 작업을 즉시 시작한다.
 - `canceling` 동안은 삭제/취소 버튼 비활성화, ffmpeg 또는 exiftool 종료 후 이 작업의 임시 파일(`.encoding`)만 삭제 → `canceled`.
 - `running` 처음에 exiftool을 실행할 수 있는지 본다. 없으면 인코딩하지 않고 `failed`로 끝낸다. 디스크 여유 공간이 원본보다 작으면 경고만 남긴다.
+- `running` 중에 쓴 크기가 원본의 95%를 넘거나, 끝난 결과물이 그보다 크면 임시 파일을 지우고 새 파일 없이 `done`으로 끝낸다. `result.kind`가 `kept-original`이고 `outputPath`는 빈 값이다. 메타 복사 뒤에도 한 번 더 확인한다.
 - `postprocess`에서 메타 복사가 실패하면 인코딩 결과를 남기고 경고와 함께 `done`으로 끝낸다.
 - `verifying`에서 주요 메타가 빠지면 로그에 경고만 남기고 `done`으로 끝낸다. 파일 시각이 촬영일로 바뀌지 않아도 경고한다.
 - exiftool은 SIGINT로 멈춘다. 그래야 exiftool이 쓰던 `_exiftool_tmp` 파일을 스스로 지운다.

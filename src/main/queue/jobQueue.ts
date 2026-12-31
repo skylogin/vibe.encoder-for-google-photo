@@ -9,6 +9,7 @@ import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { ExifService } from "../exif/exifService.js";
 import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
+import { KEPT_ORIGINAL_MESSAGE, sizeLimitFor } from "../../common/sizeLimit.js";
 import { JobLogger } from "./jobLogger.js";
 
 interface QueueEvents {
@@ -332,14 +333,16 @@ export class JobQueue extends EventEmitter {
     }
     if (this.canceling.has(job.id)) throw new Error("canceled before encode");
 
-    await this.ffmpeg.run(
+    const inputBytes = fs.statSync(job.inputPath).size;
+    const maxBytes = sizeLimitFor(inputBytes);
+    const outcome = await this.ffmpeg.run(
       job,
       (progress) => {
         job.progress = progress;
         this.emit("progress", job, progress);
       },
       pushLog,
-      { durationMs, outputPath: tempPath, color: media.color, streams: media.streams }
+      { durationMs, outputPath: tempPath, color: media.color, streams: media.streams, maxBytes }
     );
 
     // ffmpeg 완료 시 진행률을 확정(ETA 제거)하여 UI에 잔여시간이 남지 않도록 한다.
@@ -357,6 +360,12 @@ export class JobQueue extends EventEmitter {
       this.emit("log", job, "[cancel] ffmpeg stopped; marking canceled");
       this.removeTempOutput(job);
       this.transition(job, "canceled");
+      return;
+    }
+
+    // 원본보다 충분히 작지 않으면 메타 복사를 하지 않고 끝낸다.
+    if (outcome === "size-limit" || fs.statSync(tempPath).size > maxBytes) {
+      this.keepOriginal(job, inputBytes, pushLog);
       return;
     }
 
@@ -381,9 +390,19 @@ export class JobQueue extends EventEmitter {
       this.throwIfCanceled(job);
     }
 
+    // 메타를 복사하면 결과물이 조금 커진다. 저장하기 전에 한 번 더 본다.
+    if (fs.statSync(tempPath).size > maxBytes) {
+      this.keepOriginal(job, inputBytes, pushLog);
+      return;
+    }
+
     this.commitOutput(job, tempPath, pushLog);
-    this.checkOutputSize(job, pushLog);
-    job.progress = { ...(job.progress ?? { outTimeMs: 0 }), percent: 100 };
+    this.recordEncoded(job, inputBytes, pushLog);
+    this.finish(job);
+  }
+
+  private finish(job: Job) {
+    job.progress = { ...(job.progress ?? { outTimeMs: 0 }), percent: 100, etaMs: undefined };
     this.emit("progress", job, job.progress);
     this.transition(job, "done");
   }
@@ -485,20 +504,24 @@ export class JobQueue extends EventEmitter {
   }
 
   /**
-   * 결과물이 원본보다 크면 경고한다.
-   * 이미 잘 압축된 영상은 다시 인코딩해도 커질 수 있다. 결과물은 지우지 않는다.
+   * 새 파일을 만들지 않고 원본을 유지한다. 실패가 아니므로 done으로 끝낸다.
+   * 이미 잘 압축된 영상은 다시 인코딩하면 커질 수 있다.
    */
-  private checkOutputSize(job: Job, log: (msg: string) => void) {
-    try {
-      const inputSize = fs.statSync(job.inputPath).size;
-      const outputSize = fs.statSync(job.outputPath).size;
-      if (outputSize < inputSize) return;
-      const message = `결과물(${toMb(outputSize)})이 원본(${toMb(inputSize)})보다 큽니다`;
-      log(`[size] 경고: ${message}. 원본을 그대로 쓰는 편이 나을 수 있습니다.`);
-      this.addWarning(job, message);
-    } catch (error) {
-      log(`[size] 크기 비교 실패: ${messageOf(error)}`);
-    }
+  private keepOriginal(job: Job, inputBytes: number, log: (msg: string) => void) {
+    this.removeTempOutput(job);
+    log(`[size] 원본 유지(${toMb(inputBytes)}): ${KEPT_ORIGINAL_MESSAGE}`);
+    job.outputPath = "";
+    // 앞에서 남긴 경고는 만들지 않은 결과물에 대한 것이라 지운다.
+    job.warnings = undefined;
+    job.result = { kind: "kept-original", inputBytes };
+    this.finish(job);
+  }
+
+  private recordEncoded(job: Job, inputBytes: number, log: (msg: string) => void) {
+    const outputBytes = fs.statSync(job.outputPath).size;
+    const saved = Math.round((1 - outputBytes / inputBytes) * 100);
+    log(`[size] ${toMb(inputBytes)} -> ${toMb(outputBytes)} (${saved}% 절약)`);
+    job.result = { kind: "encoded", inputBytes, outputBytes };
   }
 
   deleteJob(jobId: string) {
