@@ -82,16 +82,22 @@ describe("planEncode", () => {
     expect(sample).toHaveBeenCalledTimes(1);
   });
 
-  it("수동, 높은 비트레이트, 길이를 모르는 영상은 시험하지 않는다", async () => {
+  it("수동이거나 길이를 모르는 영상은 시험하지 않는다", async () => {
     const sample = samplerOf(() => 100);
     const manual = plan({ sample, options: { ...DEFAULT_ENCODE_OPTIONS, mode: "manual" } });
     expect((await manual.result).candidate?.order).toBe(1);
-    const video = { codec: "h264", width: 100, height: 100, fps: 10, bitrate: 90_000, dolbyVision: false };
-    const direct = plan({ sample, media: { durationMs: 10_000, color: {}, video } });
-    expect((await direct.result).action).toBe("encode");
     const unknown = plan({ sample, media: { color: {} } });
     expect((await unknown.result).action).toBe("encode");
     expect(sample).not.toHaveBeenCalled();
+  });
+
+  it("비트레이트가 높아도 시험하고, 줄지 않으면 원본을 유지한다", async () => {
+    // 1시간 43분 인코딩한 뒤 결과가 원본의 95%를 넘어 버린 실제 영상의 값이다.
+    const video = { codec: "hevc", width: 1080, height: 1920, fps: 59.98, bitrate: 31_100_000, dolbyVision: false };
+    const media = { durationMs: 10_000, color: { transfer: "arib-std-b67" }, audioBytes: 0, video };
+    const { result, logs } = plan({ sample: samplerOf(() => 950), media });
+    expect((await result).action).toBe("keep");
+    expect(logs[0]).toBe("[analyze] hevc 1080x1920 59.98fps 31.1Mbps bpp=0.375 HLG");
   });
 
   it("긴 영상은 구간 5개를 시험하고, 시험에는 medium preset을 쓴다", async () => {

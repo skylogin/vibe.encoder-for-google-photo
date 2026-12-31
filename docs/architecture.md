@@ -64,7 +64,7 @@ Main (Electron)
 판단은 순수 함수로 두고, ffmpeg 실행은 밖에서 넣는다. 그래서 ffmpeg 없이 규칙을 테스트할 수 있다.
 
 1. `mediaProbe.ts`가 코덱, 비트레이트, 해상도, fps, 색 정보를 읽는다.
-2. `sourceClassifier.ts`가 픽셀당 비트(bpp)를 구한다. HEVC는 1.5를 곱해 H.264와 맞춘다. 0.3 이상이면 시험 없이 지금 설정으로 인코딩한다. libx265와 CRF 24 이상에서만 잰 기준이라, 그 밖에는 항상 시험한다.
+2. `sourceClassifier.ts`가 픽셀당 비트(bpp)를 구한다. HEVC는 1.5를 곱해 H.264와 맞춘다. 로그에만 남기고 판단에는 쓰지 않는다. 노이즈가 많은 영상은 값이 커도 줄지 않아서 항상 시험한다.
 3. `encodeCandidates.ts`가 후보를 화질이 높은 순서로 만든다.
    - libx265: 지금 설정 → 절약 params(`aq-mode=2:aq-strength=1.0:psy-rdoq=0`) → 절약 params와 CRF +2(최대 26)
    - VideoToolbox: 지금 품질 → 품질 -10(최소 55)
