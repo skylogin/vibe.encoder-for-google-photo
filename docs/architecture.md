@@ -32,7 +32,7 @@ Main (Electron)
 5) 검증 완료 시 `done`, 오류 시 `failed`. Renderer는 상태/로그/메타 팝업으로 표시·비교.
 
 ### IPC 슬라이스 (구현 기준)
-- `queue:add`, `queue:cancel`, `queue:retry`, `queue:pause`, `queue:resume`, `queue:isPaused`, `queue:delete`, `queue:reorder`, `queue:getLog`, `queue:getMetadata`
+- `queue:add`, `queue:cancel`, `queue:retry`, `queue:pause`, `queue:resume`, `queue:isPaused`, `queue:delete`, `queue:reorder`, `queue:getLog`, `queue:getMetadata`, `queue:reveal`(작업 id만 받는다)
 - Streams: `job:status`, `job:progress`, `job:log`, `queue:paused`
 - 옵션은 renderer에서 관리하여 job에 embed; caffeinate 실행 여부도 옵션에 포함. main은 IPC로 받은 값을 `src/main/ipc/validate.ts`로 검사하고, 범위를 벗어나면 기본값으로 바꾼다. 출력 경로는 renderer에서 받지 않는다.
 

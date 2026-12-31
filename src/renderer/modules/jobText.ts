@@ -1,5 +1,23 @@
 import { isKeptOriginal, KEPT_ORIGINAL_MESSAGE } from "../../common/sizeLimit.js";
+import type { JobState } from "../../common/types.js";
 import type { UiJob } from "./types.js";
+
+/** 화면에 보일 작업 상태. */
+export const STATE_LABEL: Readonly<Record<JobState, string>> = {
+  queued: "대기 중",
+  analyzing: "분석 중",
+  running: "인코딩 중",
+  postprocess: "촬영 정보 복사 중",
+  verifying: "확인 중",
+  done: "완료",
+  failed: "실패",
+  canceled: "취소함",
+  canceling: "취소하는 중"
+};
+
+/** 한 번에 지울 수 있는 작업. 실패한 작업은 이유를 보거나 다시 시도할 수 있게 남긴다. */
+export const isClearable = (job: Pick<UiJob, "state">): boolean =>
+  job.state === "done" || job.state === "canceled";
 
 /** 일시정지했을 때 지금 영상과 다음 영상이 어떻게 되는지 알린다. */
 export const pausedTextOf = (hasActive: boolean): string =>

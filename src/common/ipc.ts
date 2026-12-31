@@ -18,6 +18,7 @@ export const IpcChannel = {
   startJob: "queue:startJob",
   list: "queue:list",
   resolveInputs: "queue:resolveInputs",
+  reveal: "queue:reveal",
   getEncodeOptions: "config:getEncodeOptions",
   setEncodeOptions: "config:setEncodeOptions",
   getMissingTools: "tools:getMissing",
@@ -80,6 +81,8 @@ export interface EncoderApi {
   listJobs: () => Promise<JobStatusEvent[]>;
   /** 드롭한 경로(파일·폴더)를 큐에 넣을 영상 목록으로 바꾼다. postfix로 결과물을 거른다. */
   resolveInputs: (paths: string[], postfix: string) => Promise<ResolvedInputs>;
+  /** Finder에서 결과물을 보인다. 결과물이 없으면 원본을 보인다. 둘 다 없으면 false다. */
+  revealJob: (jobId: string) => Promise<boolean>;
   getEncodeOptions: () => Promise<EncodeOptions>;
   setEncodeOptions: (options: EncodeOptions) => Promise<EncodeOptions>;
   /** 앱을 열 때 찾지 못한 도구. 비어 있으면 모두 있다. */

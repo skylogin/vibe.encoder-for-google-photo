@@ -1034,3 +1034,25 @@ describe("JobQueue 시간 기록", () => {
     expect(queue.listJobs().find((j) => j.id === missing.id)?.startedAt).toBeUndefined();
   });
 });
+
+describe("JobQueue 파일 위치", () => {
+  it("결과물이 있으면 결과물, 없으면 원본, 둘 다 없으면 null을 돌려준다", async () => {
+    const input = path.join(workDir, "R.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const queue = newQueue();
+    queue.pause();
+    const partial = makeJob(input, "_ffp");
+    queue.enqueue(partial);
+    expect(queue.fileToReveal(partial.id!)).toBe(input);
+
+    const done = waitForFinal(queue, partial.id!);
+    queue.resume();
+    const { outputPath } = await done;
+    expect(queue.fileToReveal(partial.id!)).toBe(outputPath);
+    fs.rmSync(outputPath);
+    expect(queue.fileToReveal(partial.id!)).toBe(input);
+    fs.rmSync(input);
+    expect(queue.fileToReveal(partial.id!)).toBeNull();
+    expect(queue.fileToReveal("unknown")).toBeNull();
+  });
+});

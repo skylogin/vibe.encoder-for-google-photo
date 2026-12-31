@@ -76,10 +76,25 @@ const press = (label) =>
   evaluate(`[...document.querySelectorAll("button")].find((b) => b.innerText.includes(${JSON.stringify(label)})).click()`);
 const screenHas = (text) => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`);
 
+/** 가장 작은 창에서도 목록이 화면 밖으로 넘치지 않는지 본다. */
+const checkLayout = async () => {
+  await send("Emulation.setDeviceMetricsOverride", { width: 860, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  const { list, height, scrollWidth } = await evaluate(`(() => {
+    const { top, bottom } = [...document.querySelectorAll("section")].at(-1).getBoundingClientRect();
+    return { list: { top, bottom }, height: innerHeight, scrollWidth: document.documentElement.scrollWidth };
+  })()`);
+  console.log("작은 창", JSON.stringify({ list, height, scrollWidth }));
+  if (list.bottom > height || list.bottom - list.top < 180) throw new Error("작은 창에서 목록이 잘립니다");
+  if (scrollWidth > 860) throw new Error("작은 창에서 화면이 옆으로 넘칩니다");
+  await send("Emulation.clearDeviceMetricsOverride");
+};
+
 try {
   await until("목록 화면", () => screenHas("대기 큐"));
   const missing = await evaluate("window.encoderApi.getMissingTools()");
   if (missing.length) throw new Error(`도구를 찾지 못함: ${missing.join(", ")}`);
+  await checkLayout();
   await shot("1-start");
 
   await press("옵션");
@@ -98,7 +113,8 @@ try {
   await evaluate(`window.encoderApi.addJob(${JSON.stringify(request)})`);
   // 화면을 새로 열면 main의 목록과 일시정지 상태를 받아 온다.
   await send("Page.reload");
-  await until("멈춘 대기 목록", async () => (await screenHas("일시정지했습니다")) && (await screenHas("queued")));
+  await until("멈춘 대기 목록", async () => (await screenHas("일시정지했습니다")) && (await screenHas(path.basename(video))));
+  await checkLayout();
   await shot("3-paused");
   await press("다시 시작");
   const job = await until(
@@ -110,12 +126,16 @@ try {
     180_000
   );
   console.log(JSON.stringify(job, null, 2));
-  await until("끝난 작업 화면", () => screenHas(job.state === "failed" ? "failed" : "done"));
+  await until("끝난 작업 화면", () => screenHas(job.state === "failed" ? "실패" : "완료"));
   await shot("4-finished");
   console.log(`--- 화면 ---\n${await screenText()}\n------------`);
   if (job.result?.kind !== "encoded") throw new Error(`인코딩되지 않음: ${job.error ?? job.result?.reason}`);
   if (job.plan?.predictedBytes === undefined) throw new Error("시험 인코딩을 거치지 않았습니다");
   if (!(await screenHas("에서 총"))) throw new Error("줄어든 용량이 화면에 없습니다");
+  await press("끝난 항목 지우기");
+  await until("지운 목록", () => screenHas("대기 중인 파일이 없습니다"));
+  if ((await evaluate("window.encoderApi.listJobs()")).length) throw new Error("지운 작업이 main에 남았습니다");
+  if (!fs.existsSync(job.outputPath)) throw new Error("목록에서 지웠는데 결과물이 없어졌습니다");
   console.log("확인 끝");
 } finally {
   // 앱이 꺼지면 답이 오지 않는다. 연결이 끊길 때까지만 기다린다.
