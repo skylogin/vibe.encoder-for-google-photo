@@ -20,10 +20,33 @@ const touch = (...parts: string[]) => {
 };
 
 describe("resolveInputs", () => {
+  it("결과물이 옆에 있는 원본은 빼고, 이름만 비슷하거나 빈 결과물은 무시한다", async () => {
+    const done = touch("IMG_1.MOV");
+    touch("IMG_1_ffp.MOV");
+    const other = touch("IMG_10.MOV");
+    const broken = touch("IMG_2.MOV");
+    fs.writeFileSync(path.join(dir, "IMG_2_ffp.MOV"), "");
+
+    const result = await resolveInputs([done, other, broken], { postfix: "_ffp" });
+    expect(result.files).toEqual([other, broken]);
+    expect(result.skipped).toEqual([{ path: done, reason: "converted" }]);
+    // postfix를 바꾸면 다른 결과물을 만드는 것이라 넣는다. 비우면 원본과 이름이 같아 보지 않는다.
+    expect((await resolveInputs([done], { postfix: "_new" })).files).toEqual([done]);
+    expect((await resolveInputs([done], { postfix: "" })).files).toEqual([done]);
+  });
+
+  it("이미 목록에 있는 원본은 뺀다", async () => {
+    const a = touch("IMG_1.MOV");
+    const b = touch("IMG_2.MOV");
+    const result = await resolveInputs([dir], { postfix: "_ffp", isQueued: (p) => p === a });
+    expect(result.files).toEqual([b]);
+    expect(result.skipped).toEqual([{ path: a, reason: "in-queue" }]);
+  });
+
   it("폴더를 넣으면 안의 영상만 이름 순서로 고르고 나머지는 이유와 함께 뺀다", async () => {
     const b = touch("trip", "IMG_2.MOV");
     const a = touch("trip", "IMG_1.MOV");
-    touch("trip", "IMG_1_ffp.MOV");
+    touch("trip", "IMG_0_ffp.MOV");
     touch("trip", "IMG_3.HEIC");
     touch("trip", ".DS_Store");
     const nested = touch("trip", "day2", "IMG_4.mp4");
@@ -31,7 +54,7 @@ describe("resolveInputs", () => {
     const result = await resolveInputs([path.join(dir, "trip")], { postfix: "_ffp" });
     expect(result.files).toEqual([a, b, nested]);
     expect(result.skipped.map((s) => [path.basename(s.path), s.reason])).toEqual([
-      ["IMG_1_ffp.MOV", "already-encoded"],
+      ["IMG_0_ffp.MOV", "already-encoded"],
       ["IMG_3.HEIC", "not-video"]
     ]);
   });

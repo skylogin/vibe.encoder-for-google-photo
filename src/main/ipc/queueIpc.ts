@@ -5,6 +5,7 @@ import type { ToolName } from "../../common/types.js";
 import type { ConfigManager } from "../config/configManager.js";
 import { classifyInput, SKIP_REASON_LABEL } from "../../common/inputFilter.js";
 import { resolveInputs } from "../queue/inputResolver.js";
+import { pathKey } from "../queue/outputPaths.js";
 import { sanitizePostfix } from "../../common/outputPath.js";
 import {
   parseAbsolutePath,
@@ -72,7 +73,8 @@ export const registerQueueIpc = (
   ipcMain.handle(IpcChannel.resolveInputs, (_event, rawPaths: unknown, rawPostfix: unknown) => {
     const paths = parseAbsolutePathArray(rawPaths, "입력 파일");
     const postfix = typeof rawPostfix === "string" ? sanitizePostfix(rawPostfix) : "";
-    return resolveInputs(paths, { postfix });
+    const pending = queue.pendingInputs();
+    return resolveInputs(paths, { postfix, isQueued: (filePath) => pending.has(pathKey(filePath)) });
   });
   ipcMain.handle(IpcChannel.getMissingTools, () => missingTools);
   ipcMain.handle(IpcChannel.getEncodeOptions, () => config.getEncodeOptions());

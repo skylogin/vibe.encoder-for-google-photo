@@ -28,7 +28,7 @@ import {
   type HdrInfo
 } from "../ffmpeg/hdrMetadata.js";
 import { ExifService } from "../exif/exifService.js";
-import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
+import { exifTempPathFor, pathKey, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
 import { formatBytes, savingTextOf } from "../../common/savings.js";
 import { KEPT_ORIGINAL_MESSAGE, sizeLimitFor } from "../../common/sizeLimit.js";
@@ -280,6 +280,15 @@ export class JobQueue extends EventEmitter {
     this.transition(job, "queued");
     this.tick();
     return true;
+  }
+
+  /** 기다리거나 인코딩하는 원본의 pathKey. 끝났거나 실패·취소한 작업은 넣지 않는다. */
+  pendingInputs(): Set<string> {
+    return new Set(
+      this.jobs
+        .filter((j) => j.state === "queued" || (ACTIVE_STATES.has(j.state) && j.state !== "canceling"))
+        .map((j) => pathKey(j.inputPath))
+    );
   }
 
   /** ffmpeg나 exiftool이 돌고 있을 수 있는 작업이 있는지 본다. */

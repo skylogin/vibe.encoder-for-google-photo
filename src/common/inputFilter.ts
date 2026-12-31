@@ -1,12 +1,24 @@
 /** 큐에 넣는 영상 확장자. 소문자로 비교한다. */
 export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([".mov", ".mp4", ".m4v"]);
 
-export type SkipReason = "not-video" | "temp-file" | "already-encoded" | "hidden" | "not-found";
+export type SkipReason =
+  | "not-video"
+  | "temp-file"
+  /** 이 앱이 만든 결과물이다. */
+  | "already-encoded"
+  /** 결과물이 옆에 있는 원본이다. 사용자가 원하면 다시 넣을 수 있다. */
+  | "converted"
+  /** 지금 목록에서 기다리거나 인코딩하는 중이다. */
+  | "in-queue"
+  | "hidden"
+  | "not-found";
 
 export const SKIP_REASON_LABEL: Record<SkipReason, string> = {
   "not-video": "영상 파일이 아님",
   "temp-file": "인코딩 중 임시 파일",
   "already-encoded": "이미 만든 결과물",
+  converted: "이미 변환한 원본",
+  "in-queue": "이미 목록에 있음",
   hidden: "숨김 파일",
   "not-found": "찾을 수 없음"
 };

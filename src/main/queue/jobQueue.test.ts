@@ -6,6 +6,7 @@ import type { Job } from "../../common/types.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { dolbyConfig, makeMov } from "../../testing/makeMov.js";
 import { JobQueue, type PowerControl } from "./jobQueue.js";
+import { pathKey } from "./outputPaths.js";
 import { QueueStore, type StoredJob } from "./queueStore.js";
 
 /**
@@ -985,5 +986,23 @@ describe("JobQueue 일시정지 알림·재시도", () => {
     expect(queue.retry(job.id)).toBe(true);
     expect(queue.listJobs()[0]?.state).toBe("done");
     expect(queue.retry("unknown")).toBe(false);
+  });
+});
+
+describe("JobQueue 중복 확인", () => {
+  it("기다리거나 인코딩하는 원본만 돌려주고, 취소하거나 끝난 원본은 뺀다", async () => {
+    const paths = ["A.MOV", "B.MOV", "C.MOV"].map((name) => path.join(workDir, name));
+    paths.forEach((p) => fs.writeFileSync(p, ORIGINAL));
+    const queue = newQueue();
+    queue.pause();
+    const jobs = paths.map((p) => makeJob(p, "_ffp"));
+    jobs.forEach((j) => queue.enqueue(j));
+    queue.cancel(jobs[1].id!);
+    expect(queue.pendingInputs()).toEqual(new Set([paths[0], paths[2]].map((p) => pathKey(p))));
+
+    const last = waitForFinal(queue, jobs[2].id!);
+    queue.resume();
+    expect((await last).state).toBe("done");
+    expect(queue.pendingInputs().size).toBe(0);
   });
 });

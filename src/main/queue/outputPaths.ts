@@ -3,13 +3,15 @@ import { buildOutputPath, sanitizePostfix } from "../../common/outputPath.js";
 
 export { sanitizePostfix };
 
-/** 대소문자를 구분하지 않는 파일 시스템(macOS, Windows)을 고려해 같은 경로인지 본다. */
-export const isSamePath = (a: string, b: string, platform: NodeJS.Platform = process.platform) => {
-  const na = path.resolve(a);
-  const nb = path.resolve(b);
-  if (platform === "darwin" || platform === "win32") return na.toLowerCase() === nb.toLowerCase();
-  return na === nb;
+/** 같은 파일이면 같은 값이 나오는 키. macOS와 Windows는 이름의 대소문자를 구분하지 않는다. */
+export const pathKey = (filePath: string, platform: NodeJS.Platform = process.platform) => {
+  const resolved = path.resolve(filePath);
+  return platform === "darwin" || platform === "win32" ? resolved.toLowerCase() : resolved;
 };
+
+/** 대소문자를 구분하지 않는 파일 시스템(macOS, Windows)을 고려해 같은 경로인지 본다. */
+export const isSamePath = (a: string, b: string, platform: NodeJS.Platform = process.platform) =>
+  pathKey(a, platform) === pathKey(b, platform);
 
 export interface ResolveOutputOptions {
   inputPath: string;
