@@ -71,6 +71,9 @@ const shot = async (name) => {
   const { data } = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(path.join(shotDir, `${name}.png`), Buffer.from(data, "base64"));
 };
+const screenText = () => evaluate("document.body.innerText");
+const press = (label) =>
+  evaluate(`[...document.querySelectorAll("button")].find((b) => b.innerText.includes(${JSON.stringify(label)})).click()`);
 const screenHas = (text) => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`);
 
 try {
@@ -79,14 +82,25 @@ try {
   if (missing.length) throw new Error(`도구를 찾지 못함: ${missing.join(", ")}`);
   await shot("1-start");
 
+  await press("옵션");
+  await until("옵션 화면", () => screenHas("최소 절약 비율"));
+  await shot("2-options");
+  await press("닫기");
+
+  await press("일시정지");
+  await until("일시정지 안내", () => screenHas("일시정지했습니다"));
   const request = {
     id: "smoke-1",
     inputPath: path.resolve(video),
-    encodeOptions: { preset: "medium", threads: 0, nice: 0 }
+    // CRF가 24보다 낮으면 비트레이트가 높아도 시험 인코딩을 거친다.
+    encodeOptions: { crf: 23, preset: "medium", threads: 0, nice: 0 }
   };
   await evaluate(`window.encoderApi.addJob(${JSON.stringify(request)})`);
-  // 화면을 새로 열면 main의 목록을 받아 온다.
+  // 화면을 새로 열면 main의 목록과 일시정지 상태를 받아 온다.
   await send("Page.reload");
+  await until("멈춘 대기 목록", async () => (await screenHas("일시정지했습니다")) && (await screenHas("queued")));
+  await shot("3-paused");
+  await press("다시 시작");
   const job = await until(
     "인코딩",
     async () => {
@@ -97,11 +111,16 @@ try {
   );
   console.log(JSON.stringify(job, null, 2));
   await until("끝난 작업 화면", () => screenHas(job.state === "failed" ? "failed" : "done"));
-  await shot("2-finished");
+  await shot("4-finished");
+  console.log(`--- 화면 ---\n${await screenText()}\n------------`);
   if (job.result?.kind !== "encoded") throw new Error(`인코딩되지 않음: ${job.error ?? job.result?.reason}`);
-  if (!(await screenHas("절약"))) throw new Error("줄어든 용량이 화면에 없습니다");
-  console.log("설정 폴더:", fs.readdirSync(path.join(process.env.HOME, "Library/Application Support/encoder-for-google-photo")));
+  if (job.plan?.predictedBytes === undefined) throw new Error("시험 인코딩을 거치지 않았습니다");
+  if (!(await screenHas("에서 총"))) throw new Error("줄어든 용량이 화면에 없습니다");
+  console.log("확인 끝");
 } finally {
-  await send("Browser.close").catch(() => {});
+  // 앱이 꺼지면 답이 오지 않는다. 연결이 끊길 때까지만 기다린다.
+  const closed = new Promise((resolve) => socket.addEventListener("close", resolve, { once: true }));
+  send("Browser.close").catch(() => {});
+  await Promise.race([closed, sleep(5000)]);
   socket.close();
 }
