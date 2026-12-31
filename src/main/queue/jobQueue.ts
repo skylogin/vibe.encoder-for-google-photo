@@ -71,6 +71,15 @@ const SAVE_DELAY_MS = 200;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** 원본 크기(byte). 읽지 못하면 비워 둔다. 파일이 없는 것은 작업을 시작할 때 실패로 알린다. */
+const inputBytesOf = (inputPath: string): number | undefined => {
+  try {
+    return fs.statSync(inputPath).size;
+  } catch {
+    return undefined;
+  }
+};
+
 /** HDR 정보가 남는지 보려고 앞부분만 인코딩하는 길이(초). */
 const HDR_TEST_SECONDS = 0.5;
 
@@ -161,6 +170,7 @@ export class JobQueue extends EventEmitter {
       }
       this.jobs.push({
         ...job,
+        inputBytes: inputBytesOf(job.inputPath),
         outputPath: "",
         updatedAt: Date.now(),
         progress: { percent: 0, outTimeMs: 0 },
@@ -216,6 +226,7 @@ export class JobQueue extends EventEmitter {
       state: "queued",
       progress: { percent: 0, outTimeMs: 0 },
       encodeOptions: partial.encodeOptions,
+      inputBytes: inputBytesOf(partial.inputPath ?? ""),
       logs: [],
       logPath: this.logger.logPathFor(id)
     };
@@ -274,6 +285,8 @@ export class JobQueue extends EventEmitter {
       progress: { percent: 0, outTimeMs: 0 },
       warnings: undefined,
       interrupted: undefined,
+      startedAt: undefined,
+      elapsedMs: undefined,
       plan: undefined,
       result: undefined
     } satisfies Partial<Job>);
@@ -415,6 +428,7 @@ export class JobQueue extends EventEmitter {
 
     this.running += 1;
     this.power?.acquire(next.encodeOptions?.runCaffeinate ?? false);
+    next.startedAt = Date.now();
     this.transition(next, "analyzing");
     this.runJob(next)
       .catch((error) => {
@@ -442,6 +456,7 @@ export class JobQueue extends EventEmitter {
   private transition(job: Job, state: JobState, error?: string) {
     job.state = state;
     job.updatedAt = Date.now();
+    if (state === "done" && job.startedAt) job.elapsedMs = job.updatedAt - job.startedAt;
     job.error = error;
     this.scheduleSave();
     this.emit("status", job);

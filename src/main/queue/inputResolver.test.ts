@@ -30,6 +30,7 @@ describe("resolveInputs", () => {
     const result = await resolveInputs([done, other, broken], { postfix: "_ffp" });
     expect(result.files).toEqual([other, broken]);
     expect(result.skipped).toEqual([{ path: done, reason: "converted" }]);
+    expect(result.sizes).toEqual({ [done]: 1, [other]: 1, [broken]: 1 });
     // postfix를 바꾸면 다른 결과물을 만드는 것이라 넣는다. 비우면 원본과 이름이 같아 보지 않는다.
     expect((await resolveInputs([done], { postfix: "_new" })).files).toEqual([done]);
     expect((await resolveInputs([done], { postfix: "" })).files).toEqual([done]);

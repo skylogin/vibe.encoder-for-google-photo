@@ -31,6 +31,8 @@ export interface SkippedInput {
 export interface ResolvedInputs {
   files: string[];
   skipped: SkippedInput[];
+  /** 넣을 영상과 이미 변환한 원본의 크기(byte). 화면이 전체 남은 시간을 구할 때 쓴다. */
+  sizes: Record<string, number>;
 }
 
 const fileNameOf = (filePath: string) => {

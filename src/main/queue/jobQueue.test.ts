@@ -1006,3 +1006,31 @@ describe("JobQueue 중복 확인", () => {
     expect(queue.pendingInputs().size).toBe(0);
   });
 });
+
+describe("JobQueue 시간 기록", () => {
+  it("넣을 때 원본 크기를 읽고, 끝나면 걸린 시간을 남긴다. 다시 시도하면 지운다", async () => {
+    const input = path.join(workDir, "T.MOV");
+    fs.writeFileSync(input, ORIGINAL);
+    const queue = newQueue();
+    queue.pause();
+    const partial = makeJob(input, "_ffp");
+    queue.enqueue(partial);
+    expect(queue.listJobs()[0].inputBytes).toBe(ORIGINAL.length);
+
+    const done = waitForFinal(queue, partial.id!);
+    queue.resume();
+    const job = await done;
+    expect(job.startedAt).toBeGreaterThan(0);
+    expect(job.elapsedMs).toBeGreaterThanOrEqual(0);
+
+    // 파일이 없으면 크기를 비워 두고, 시작할 때 실패로 알린다.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const missing = makeJob(path.join(workDir, "missing.MOV"), "_ffp");
+    const failed = waitForFinal(queue, missing.id!);
+    queue.enqueue(missing);
+    expect((await failed).inputBytes).toBeUndefined();
+    queue.pause();
+    queue.retry(missing.id!);
+    expect(queue.listJobs().find((j) => j.id === missing.id)?.startedAt).toBeUndefined();
+  });
+});

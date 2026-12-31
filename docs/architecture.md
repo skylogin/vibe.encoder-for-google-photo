@@ -47,6 +47,7 @@ Main (Electron)
 - `src/common/ipc.ts`: IPC 채널 이름과 요청·이벤트 타입
 - `src/main/tools`: ffmpeg·ffprobe·exiftool 위치 찾기. Finder에서 연 앱은 터미널의 PATH를 받지 못한다
 - `scripts/build-mac.mjs`, `scripts/smoke-mac.mjs`: 설치용 앱 만들기와 실행 확인
+- `src/main/notify`: 모두 끝났는지와 전체 진행률(BatchTracker). 알림과 Dock 표시는 `index.ts`가 맡는다
 - `src/main/power`: 잠자기 방지(PowerGuard)
 - `src/testing`: 테스트에서만 쓰는 도우미
 - `docs`: 아키텍처/상태 정의
@@ -56,6 +57,7 @@ Main (Electron)
 - 실패: 어떤 단계든 `failed`
 - 취소: `queued/analyzing/running/postprocess/verifying → canceling → canceled`
 - 자동 진행: 완료/실패/취소 후 다음 `queued`를 즉시 시작 (사용자 시작 버튼 없음)
+- 전체 남은 시간: `src/common/timeEstimate.ts`가 1byte에 걸린 시간을 구해 남은 영상의 크기에 곱한다. 해상도나 비트레이트가 많이 다른 영상이 섞이면 어긋날 수 있다
 - 진행 중 ETA: ffprobe duration과 ffmpeg speed로 계산, 완료/취소 시 ETA 0/숨김
 
 ## 명령 자동 선택 (`encodeOptions.mode = "auto"`)
