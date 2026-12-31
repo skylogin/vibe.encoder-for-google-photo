@@ -6,6 +6,8 @@ export const IpcChannel = {
   add: "queue:add",
   pause: "queue:pause",
   resume: "queue:resume",
+  isPaused: "queue:isPaused",
+  retry: "queue:retry",
   setConcurrency: "queue:setConcurrency",
   cancel: "queue:cancel",
   delete: "queue:delete",
@@ -20,7 +22,8 @@ export const IpcChannel = {
   setEncodeOptions: "config:setEncodeOptions",
   progressEvent: "job:progress",
   statusEvent: "job:status",
-  logEvent: "job:log"
+  logEvent: "job:log",
+  pausedEvent: "queue:paused"
 } as const;
 
 /**
@@ -65,7 +68,11 @@ export interface EncoderApi {
   getMetadata: (filePath: string) => Promise<Record<string, unknown>>;
   compareMetadata: (sourcePath: string, encodedPath: string) => Promise<MetadataPair>;
   startQueue: () => Promise<void>;
+  /** 다음 작업을 시작하지 않는다. 인코딩 중인 작업은 끝까지 한다. */
   pauseQueue: () => Promise<void>;
+  isPaused: () => Promise<boolean>;
+  /** 실패하거나 취소한 작업을 대기 목록 끝에 다시 넣는다. main에 없는 작업이면 false다. */
+  retryJob: (jobId: string) => Promise<boolean>;
   reorderQueue: (ids: string[]) => Promise<void>;
   startJob: (jobId: string) => Promise<void>;
   /** main이 가진 작업 목록. 화면을 새로 열 때 목록을 되살린다. */
@@ -77,4 +84,5 @@ export interface EncoderApi {
   onProgress: (listener: (payload: JobProgressEvent) => void) => Unsubscribe;
   onStatus: (listener: (payload: JobStatusEvent) => void) => Unsubscribe;
   onLog: (listener: (payload: JobLogEvent) => void) => Unsubscribe;
+  onPaused: (listener: (paused: boolean) => void) => Unsubscribe;
 }

@@ -2,8 +2,8 @@ import React, { memo, useMemo } from "react";
 import type { UiJob } from "../types.js";
 import { ProgressBar } from "./ProgressBar.js";
 import { isKeptOriginal } from "../../../common/sizeLimit.js";
-import { planTextOf } from "../jobText.js";
-import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks } from "lucide-react";
+import { pausedTextOf, planTextOf } from "../jobText.js";
+import { FileText, Info, LogOut, X, ArrowUpDown, ListChecks, Pause, Play, RotateCcw } from "lucide-react";
 
 const stateColor: Record<string, string> = {
   queued: "text-amber-300 bg-amber-400/10 border-amber-500/30",
@@ -18,6 +18,9 @@ const stateColor: Record<string, string> = {
 
 export const QueueList = ({
   jobs,
+  paused,
+  onTogglePaused,
+  onRetry,
   onOpenLog,
   onCancel,
   onDelete,
@@ -26,6 +29,9 @@ export const QueueList = ({
   onReorder
 }: {
   jobs: UiJob[];
+  paused: boolean;
+  onTogglePaused: () => void;
+  onRetry?: (job: UiJob) => void;
   onOpenLog?: (id: string) => void;
   onCancel?: (id: string) => void;
   onDelete?: (id: string) => void;
@@ -37,7 +43,7 @@ export const QueueList = ({
     ["analyzing", "running", "postprocess", "verifying", "canceling"].includes(j.state)
   );
   const allDone = jobs.length > 0 && jobs.every((j) => j.state === "done");
-  const statusLabel = hasActive ? "진행중" : allDone ? "완료" : "대기중";
+  const statusLabel = hasActive ? "진행중" : paused ? "일시정지" : allDone ? "완료" : "대기중";
   // 대기 순서는 목록 전체에서 한 번만 계산한다.
   // 진행률만 바뀌면 같은 배열을 유지해 행이 다시 그려지지 않게 한다.
   const queuedKey = jobs
@@ -61,8 +67,26 @@ export const QueueList = ({
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-slate-400">{jobs.length} files</span>
+          <button
+            type="button"
+            className={`text-xs px-3 py-1 rounded-lg border inline-flex items-center gap-1 transition ${
+              paused
+                ? "border-emerald-600 text-emerald-200 hover:border-emerald-400"
+                : "border-slate-700 text-slate-300 hover:border-slate-500"
+            }`}
+            onClick={onTogglePaused}
+            title={paused ? "대기 중인 영상부터 이어서 합니다" : "지금 영상은 끝까지 하고, 다음 영상부터 멈춥니다"}
+          >
+            {paused ? <Play size={12} /> : <Pause size={12} />}
+            {paused ? "다시 시작" : "일시정지"}
+          </button>
         </div>
       </div>
+      {paused && (
+        <p className="px-5 py-2 text-xs text-amber-300 bg-amber-400/5 border-b border-slate-800" role="status">
+          {pausedTextOf(hasActive)}
+        </p>
+      )}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-800">
         {jobs.length === 0 && (
           <div className="p-6 text-sm text-slate-500 flex items-center gap-3">
@@ -81,6 +105,7 @@ export const QueueList = ({
             onDelete={onDelete}
             onShowMetadata={onShowMetadata}
             onCompare={onCompare}
+            onRetry={onRetry}
             onReorder={onReorder}
             queuedOrder={queuedOrder}
           />
@@ -98,6 +123,7 @@ const QueueRow = memo(function QueueRow({
   onDelete,
   onShowMetadata,
   onCompare,
+  onRetry,
   onReorder,
   queuedOrder
 }: {
@@ -107,6 +133,7 @@ const QueueRow = memo(function QueueRow({
   onDelete?: (id: string) => void;
   onShowMetadata?: (path: string) => void;
   onCompare?: (job: UiJob) => void;
+  onRetry?: (job: UiJob) => void;
   onReorder?: (ids: string[]) => void;
   queuedOrder: string[];
 }) {
@@ -144,6 +171,11 @@ const QueueRow = memo(function QueueRow({
               {planText}
             </div>
           )}
+          {job.state === "failed" && job.error && (
+            <div className="text-xs text-rose-300 truncate max-w-[420px]" title={job.error}>
+              {job.error}
+            </div>
+          )}
           {job.warnings?.map((warning) => (
             <div key={warning} className="text-xs text-amber-300 truncate max-w-[420px]" title={warning}>
               주의: {warning}
@@ -162,7 +194,8 @@ const QueueRow = memo(function QueueRow({
             onCancel,
             onDelete,
             onShowMetadata,
-            onCompare
+            onCompare,
+            onRetry
           })}
         </div>
       </div>
@@ -185,10 +218,13 @@ const renderActions = (
     onDelete?: (id: string) => void;
     onShowMetadata?: (path: string) => void;
     onCompare?: (job: UiJob) => void;
+    onRetry?: (job: UiJob) => void;
   }
 ) => {
   const btnClass =
     "text-xs px-2 py-1 rounded-lg border transition relative group disabled:cursor-not-allowed disabled:opacity-50 disabled:border-slate-800 disabled:text-slate-500";
+  // 실패한 작업과 원본을 유지한 작업에는 결과물 파일이 없다.
+  const hasOutput = job.state === "done" && !isKeptOriginal(job);
   const metaBtn = handlers.onShowMetadata && (
     <IconButton
       key="meta"
@@ -200,8 +236,7 @@ const renderActions = (
   );
   const resultMetaBtn =
     handlers.onShowMetadata &&
-    !isKeptOriginal(job) &&
-    (job.state === "done" || job.state === "failed") && (
+    hasOutput && (
       <IconButton
         key="metaOut"
         className={`${btnClass} border-emerald-700 text-emerald-200 hover:border-emerald-500`}
@@ -245,9 +280,7 @@ const renderActions = (
     />
   );
   const compareBtn =
-    handlers.onCompare &&
-    !isKeptOriginal(job) &&
-    (job.state === "done" || job.state === "failed") ? (
+    handlers.onCompare && hasOutput ? (
       <IconButton
         key="compare"
         className={`${btnClass} border-sky-700 text-sky-200 hover:border-sky-500`}
@@ -257,11 +290,22 @@ const renderActions = (
       />
     ) : null;
 
-  if (job.state === "canceled")
+  const retryBtn = handlers.onRetry && (
+    <IconButton
+      key="retry"
+      className={`${btnClass} border-amber-700 text-amber-200 hover:border-amber-500`}
+      label="다시 시도"
+      onClick={() => handlers.onRetry?.(job)}
+      icon={<RotateCcw size={14} />}
+    />
+  );
+
+  if (job.state === "canceled" || job.state === "failed")
     return (
       <>
         {metaBtn}
         {logBtn}
+        {retryBtn}
         {deleteBtn}
       </>
     );

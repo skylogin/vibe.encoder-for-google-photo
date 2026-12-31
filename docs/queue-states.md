@@ -56,6 +56,8 @@ Notes
 - `verifying`에서 주요 메타가 빠지면 로그에 경고만 남기고 `done`으로 끝낸다. 파일 시각이 촬영일로 바뀌지 않아도 경고한다.
 - exiftool은 SIGINT로 멈춘다. 그래야 exiftool이 쓰던 `_exiftool_tmp` 파일을 스스로 지운다.
 - 화면 창이 닫혀도 작업은 계속된다. 화면 이벤트의 오류는 작업 상태에 영향을 주지 않는다.
+- 일시정지(`pause`)는 새 작업을 시작하지 않는 것이다. 진행 중인 작업은 끝까지 한다. 다시 시작하기 전까지 풀리지 않고, `queue.json`에도 저장한다.
+- 재시도(`retry`)는 `failed`와 `canceled`에서만 된다. 같은 id와 옵션으로 대기 목록 끝에 넣고, 지난 결과(경고, 명령, 크기)를 지운다. 로그는 이어서 쌓는다.
 - `queued` 취소는 파일을 건드리지 않는다.
 - ETA는 ffprobe duration + ffmpeg speed로 계산하며, 완료/취소 후에는 0/숨김 처리.
 - 로그는 실시간 IPC + `<userData>/logs/all.log`, `<userData>/logs/<job>.log`로 기록되고, UI 팝업에서 라인번호와 최신 줄을 확인할 수 있다.

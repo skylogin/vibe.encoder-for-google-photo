@@ -112,6 +112,7 @@ app.whenReady().then(async () => {
   queue.on("log", (job, message) => {
     sendToWindow(mainWindow, IpcChannel.logEvent, { id: job.id, message });
   });
+  queue.on("paused", (paused) => sendToWindow(mainWindow, IpcChannel.pausedEvent, paused));
   // 창보다 먼저 되살린다. 화면은 열리면서 이 목록을 받아 간다.
   queue.restore();
   await createWindow();

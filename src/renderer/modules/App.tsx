@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiJob } from "./types.js";
 import { summarizeSkipped, VIDEO_EXTENSIONS } from "../../common/inputFilter.js";
 import { createQueuedJobs } from "./enqueue.js";
+import { mergeWithMainJobs } from "./jobList.js";
 import { reorderQueued } from "../../common/reorder.js";
 import { DEFAULT_ENCODE_OPTIONS } from "../../common/defaults.js";
 import { buildDiff, type MetadataDiffRow } from "../../common/metadataDiff.js";
 import { appendCapped, LOG_VIEW_LIMIT, mergeLogLines } from "./logLines.js";
-import { useIpcStatus, usePreventWindowDrop, useRestoreJobs, useSavedOptions } from "./hooks.js";
+import { useIpcStatus, usePaused, usePreventWindowDrop, useRestoreJobs, useSavedOptions } from "./hooks.js";
 import { HeaderBar } from "./components/HeaderBar.js";
 import { DropZone } from "./components/DropZone.js";
 import { QueueList } from "./components/QueueList.js";
@@ -19,6 +20,7 @@ export const App = () => {
   const [jobs, setJobs] = useState<UiJob[]>([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [options, setOptions] = useSavedOptions();
+  const [paused, togglePaused] = usePaused();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [logViewerJobId, setLogViewerJobId] = useState<string | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -52,19 +54,25 @@ export const App = () => {
 
   const [inputNotice, setInputNotice] = useState<string | null>(null);
 
+  /** main에 작업 추가를 요청한다. main이 거부하면 화면에 실패로 표시한다. */
+  const requestAdd = useCallback((job: UiJob) => {
+    window.encoderApi
+      ?.addJob({
+        id: job.id,
+        inputPath: job.inputPath,
+        encodeOptions: job.encodeOptions ?? { ...DEFAULT_ENCODE_OPTIONS }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setJobs((prev) =>
+          prev.map((j) => (j.id === job.id ? { ...j, state: "failed", error: message } : j))
+        );
+      });
+  }, []);
+
   const enqueue = (newJobs: UiJob[]) => {
     setJobs((prev) => [...prev, ...newJobs]);
-    newJobs.forEach((job) => {
-      window.encoderApi
-        ?.addJob({ id: job.id, inputPath: job.inputPath, encodeOptions: job.encodeOptions ?? options })
-        .catch((error: unknown) => {
-          // main이 요청을 거부하면 화면에 실패로 표시한다.
-          const message = error instanceof Error ? error.message : String(error);
-          setJobs((prev) =>
-            prev.map((j) => (j.id === job.id ? { ...j, state: "failed", error: message } : j))
-          );
-        });
-    });
+    newJobs.forEach(requestAdd);
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -131,6 +139,25 @@ export const App = () => {
     window.encoderApi?.cancelJob(id);
   }, []);
 
+  const retryJob = useCallback(
+    async (job: UiJob) => {
+      const api = window.encoderApi;
+      if (await api?.retryJob(job.id)) {
+        // main이 대기 목록 끝으로 옮긴다. 화면도 같은 순서로 맞춘다.
+        const fromMain = (await api?.listJobs()) ?? [];
+        setJobs((prev) => mergeWithMainJobs(prev, fromMain));
+        return;
+      }
+      // main이 거부해서 화면에만 있는 작업이다. 추가부터 다시 요청한다.
+      setJobs((prev) => [
+        ...prev.filter((j) => j.id !== job.id),
+        { ...job, state: "queued", error: undefined }
+      ]);
+      requestAdd(job);
+    },
+    [requestAdd]
+  );
+
   const showMetadata = useCallback((path: string) => setMetaTarget(path), []);
 
   const openDiff = useCallback(async (job: UiJob) => {
@@ -174,6 +201,9 @@ export const App = () => {
         <div className="w-full min-h-0">
           <QueueList
             jobs={jobs}
+            paused={paused}
+            onTogglePaused={togglePaused}
+            onRetry={retryJob}
             onOpenLog={openLog}
             onCancel={cancelJob}
             onDelete={deleteJob}
