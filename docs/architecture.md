@@ -45,6 +45,7 @@ Main (Electron)
 - `<userData>/logs`: `all.log` + per-job 로그
 - `src/common/ipc.ts`: IPC 채널 이름과 요청·이벤트 타입
 - `src/main/power`: 잠자기 방지(PowerGuard)
+- `src/testing`: 테스트에서만 쓰는 도우미
 - `docs`: 아키텍처/상태 정의
 
 ## Queue / job states (현행)
@@ -67,6 +68,14 @@ Main (Electron)
 5. `encodePlanner.ts`가 예상 크기(영상+오디오)가 원본의 `100 - minSavingPercent`% 이하인 첫 후보를 고른다. 없으면 원본을 유지한다. 시험이 실패하면 지금 설정으로 인코딩한다.
 
 시험 인코딩은 `-f framecrc`로 프레임 크기만 읽으므로 임시 파일을 만들지 않는다. 기준값은 공개 샘플로 잰 것이고, VideoToolbox와 아이폰 원본에서는 아직 재지 않았다.
+
+## HDR 정보 보존
+HLG, HDR10, Dolby Vision 영상만 확인한다. 수동 모드에서도 같다.
+
+1. `hdrMetadata.ts`가 파일 상자(`mp4Boxes.ts`)와 첫 프레임(ffprobe)에서 마스터링 밝기, 최대 밝기, 주변 밝기(`amve`), Dolby Vision 설정을 읽는다. ffprobe 6.1은 `amve`를 보여 주지 않아서 파일을 직접 읽는다.
+2. 밝기 정보가 있으면 앞부분 0.5초를 `ultrafast`로 인코딩해 정보가 남는지 본다. 남지 않으면 원본을 유지하고, 무엇을 바꾸면 되는지 알린다.
+3. 전체 인코딩이 끝나면 결과물에서 한 번 더 확인한다. 빠졌으면 원본을 유지한다.
+4. Dolby Vision 정보가 빠지면 결과물은 남기고 경고한다. 기본 화면이 없는 영상(프로필 5)은 색이 틀어지므로 인코딩하지 않는다.
 
 ## 기본 FFmpeg/Exif 옵션 (UI 기본값)
 - `-c:v libx265 -preset veryslow -crf 24 -pix_fmt yuv420p10le`

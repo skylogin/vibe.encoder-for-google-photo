@@ -16,6 +16,17 @@ import { FfmpegRunner } from "../ffmpeg/ffmpegRunner.js";
 import { applyCandidate } from "../ffmpeg/encodeCandidates.js";
 import { planEncode } from "../ffmpeg/encodePlanner.js";
 import type { MediaInfo } from "../ffmpeg/mediaProbe.js";
+import { isHdr } from "../ffmpeg/sourceClassifier.js";
+import {
+  canDropDolbyVision,
+  cannotKeepHdrMessage,
+  describeHdr,
+  dolbyVisionDroppedMessage,
+  lostHdrMessage,
+  lostHdrTags,
+  NO_BASE_LAYER_MESSAGE,
+  type HdrInfo
+} from "../ffmpeg/hdrMetadata.js";
 import { ExifService } from "../exif/exifService.js";
 import { exifTempPathFor, resolveOutputPath, tempPathFor } from "./outputPaths.js";
 import { reorderQueued } from "../../common/reorder.js";
@@ -52,6 +63,9 @@ const diskFreeBytes = async (dir: string) => {
 
 const toMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** HDR 정보가 남는지 보려고 앞부분만 인코딩하는 길이(초). */
+const HDR_TEST_SECONDS = 0.5;
 
 /** 진행 중으로 보는 상태. 이 상태의 작업은 ffmpeg나 exiftool이 돌고 있을 수 있다. */
 const ACTIVE_STATES: ReadonlySet<JobState> = new Set([
@@ -351,6 +365,14 @@ export class JobQueue extends EventEmitter {
     const inputBytes = fs.statSync(job.inputPath).size;
     const maxBytes = sizeLimitFor(inputBytes);
     const options = { ...DEFAULT_ENCODE_OPTIONS, ...job.encodeOptions };
+    const hdr = isHdr(media)
+      ? await this.inspectHdr(job, options, media, tempPath, pushLog)
+      : undefined;
+    if (this.canceling.has(job.id)) throw new Error("canceled before encode");
+    if (hdr?.keepReason) {
+      this.keepOriginal(job, inputBytes, pushLog, hdr.keepReason);
+      return;
+    }
     const plan = await this.plan(job, options, media, inputBytes, aborter.signal, pushLog);
     if (this.canceling.has(job.id)) throw new Error("canceled before encode");
     if (plan.action === "keep") {
@@ -393,6 +415,15 @@ export class JobQueue extends EventEmitter {
       return;
     }
 
+    if (hdr?.source) {
+      const lost = await this.checkHdrOutput(job, hdr.source, tempPath, pushLog);
+      this.throwIfCanceled(job);
+      if (lost) {
+        this.keepOriginal(job, inputBytes, pushLog, lost);
+        return;
+      }
+    }
+
     this.transition(job, "postprocess");
     const copied = await this.copyMetadata(
       job,
@@ -419,6 +450,70 @@ export class JobQueue extends EventEmitter {
     this.commitOutput(job, tempPath, pushLog);
     this.recordEncoded(job, inputBytes, pushLog);
     this.finish(job);
+  }
+
+  /**
+   * 인코딩하기 전에 HDR 정보를 지킬 수 있는지 본다. 지킬 수 없으면 keepReason을 돌려준다.
+   * 오래된 ffmpeg(6.1 등)는 HDR 밝기 정보를 버린다. 앞부분만 빠르게 인코딩해 보면
+   * 몇 시간을 쓰지 않고 미리 알 수 있다. 시험 파일은 작업의 임시 파일 자리에 쓴다.
+   */
+  private async inspectHdr(
+    job: Job,
+    options: EncodeOptions,
+    media: MediaInfo,
+    tempPath: string,
+    log: (msg: string) => void
+  ): Promise<{ source?: HdrInfo; keepReason?: string }> {
+    let source: HdrInfo;
+    try {
+      source = await this.ffmpeg.readHdr(job.inputPath);
+    } catch (error) {
+      log(`[hdr] 원본의 HDR 정보를 읽지 못함: ${messageOf(error)}`);
+      this.addWarning(job, "원본의 HDR 정보를 읽지 못해 결과물과 비교하지 못했습니다");
+      return {};
+    }
+    log(`[hdr] 원본: ${describeHdr(source)}`);
+    if (source.dolbyVision && !canDropDolbyVision(source.dolbyVision)) {
+      return { source, keepReason: NO_BASE_LAYER_MESSAGE };
+    }
+    if (source.tags.size === 0) return { source };
+    try {
+      await this.ffmpeg.run(
+        { ...job, encodeOptions: { ...options, preset: "ultrafast" } },
+        () => {},
+        undefined,
+        { outputPath: tempPath, color: media.color, streams: media.streams, seconds: HDR_TEST_SECONDS }
+      );
+      const lost = lostHdrTags(source, await this.ffmpeg.readHdr(tempPath));
+      if (lost.length > 0) return { source, keepReason: cannotKeepHdrMessage(lost, options.encoder) };
+      log("[hdr] 이 ffmpeg는 원본의 HDR 정보를 남긴다");
+    } catch (error) {
+      // 여기서 막지 않는다. 다 인코딩한 뒤에 한 번 더 확인한다.
+      log(`[hdr] 미리 확인하지 못함: ${messageOf(error)}`);
+    }
+    return { source };
+  }
+
+  /** 결과물에 HDR 정보가 남았는지 본다. 빠졌으면 원본을 유지할 이유를 돌려준다. */
+  private async checkHdrOutput(
+    job: Job,
+    source: HdrInfo,
+    tempPath: string,
+    log: (msg: string) => void
+  ): Promise<string | null> {
+    try {
+      const output = await this.ffmpeg.readHdr(tempPath);
+      log(`[hdr] 결과물: ${describeHdr(output)}`);
+      const lost = lostHdrTags(source, output);
+      if (lost.length > 0) return lostHdrMessage(lost);
+      if (source.dolbyVision && !output.dolbyVision) {
+        this.addWarning(job, dolbyVisionDroppedMessage(source.dolbyVision));
+      }
+    } catch (error) {
+      log(`[hdr] 결과물의 HDR 정보를 읽지 못함: ${messageOf(error)}`);
+      this.addWarning(job, "결과물에 HDR 정보가 남았는지 확인하지 못했습니다");
+    }
+    return null;
   }
 
   /** 이 영상에 쓸 명령을 고르고, 화면에서 볼 수 있게 작업에 남긴다. */

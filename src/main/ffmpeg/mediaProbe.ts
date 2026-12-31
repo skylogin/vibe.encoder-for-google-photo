@@ -211,20 +211,59 @@ export const probeMedia = async (
   onWarn?: (message: string) => void,
   ffprobePath?: string
 ): Promise<MediaInfo> => {
+  const stdout = await runFfprobe(ffmpegPath, ffprobePath, [...PROBE_ARGS, inputPath], onWarn);
+  return stdout === undefined ? { color: {} } : parseProbeOutput(stdout);
+};
+
+const FRAME_DATA_ARGS = [
+  "-v",
+  "error",
+  // V는 표지 그림을 뺀 영상이다.
+  "-select_streams",
+  "V:0",
+  "-read_intervals",
+  "%+#1",
+  "-show_entries",
+  "frame_side_data=side_data_type",
+  "-of",
+  "json"
+];
+
+/** 첫 프레임에 붙은 정보의 이름을 읽는다. 읽지 못하면 오류를 던진다. */
+export const probeFrameData = async (
+  ffmpegPath: string,
+  inputPath: string,
+  ffprobePath?: string
+): Promise<string[]> => {
+  const warnings: string[] = [];
+  const stdout = await runFfprobe(ffmpegPath, ffprobePath, [...FRAME_DATA_ARGS, inputPath], (w) =>
+    warnings.push(w)
+  );
+  if (stdout === undefined) throw new Error(warnings.join(" / "));
+  const parsed = JSON.parse(stdout) as { frames?: Array<{ side_data_list?: ProbeStream[] }> };
+  return (parsed.frames ?? []).flatMap((frame) =>
+    (frame.side_data_list ?? []).map((data) => String(data.side_data_type))
+  );
+};
+
+/** 쓸 수 있는 첫 ffprobe를 실행한다. 모두 실패하면 undefined다. */
+const runFfprobe = async (
+  ffmpegPath: string,
+  ffprobePath: string | undefined,
+  args: string[],
+  onWarn?: (message: string) => void
+): Promise<string | undefined> => {
   // 설정에 ffprobe 경로가 있으면 그것을 먼저 쓴다.
   const candidates = [
     ...new Set([...(ffprobePath ? [ffprobePath] : []), ffprobePathFor(ffmpegPath), "ffprobe"])
   ];
   for (const cmd of candidates) {
     try {
-      const { stdout } = await execFileAsync(cmd, [...PROBE_ARGS, inputPath], {
-        maxBuffer: 1024 * 1024,
-        timeout: 30_000
-      });
-      return parseProbeOutput(stdout);
+      const { stdout } = await execFileAsync(cmd, args, { maxBuffer: 1024 * 1024, timeout: 30_000 });
+      return stdout;
     } catch (error) {
       onWarn?.(`[ffprobe] ${cmd} 실패: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return { color: {} };
+  return undefined;
 };
