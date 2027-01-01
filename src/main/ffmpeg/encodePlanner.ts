@@ -8,7 +8,7 @@ import {
   sampleSegments,
   type SampleSegment
 } from "./sizePredictor.js";
-import { classifySource, describeSource, isHdr } from "./sourceClassifier.js";
+import { describeSource, isHdr } from "./sourceClassifier.js";
 
 /** 구간 하나를 시험 인코딩하고 프레임 크기(byte) 목록을 돌려준다. segment가 없으면 전체다. */
 export type Sampler = (options: EncodeOptions, segment?: SampleSegment) => Promise<number[]>;
@@ -51,15 +51,14 @@ const predictVideoBytes = async (
 
 /**
  * 영상 하나를 어떤 명령으로 인코딩할지, 원본을 유지할지 정한다.
- * 1. 비트를 많이 쓴 영상은 시험하지 않고 지금 설정으로 인코딩한다.
- * 2. 나머지는 후보를 화질이 높은 순서로 시험해 목표 크기에 맞는 첫 후보를 쓴다.
- * 3. 맞는 후보가 없으면 원본을 유지한다.
+ * 1. 후보를 화질이 높은 순서로 시험해 목표 크기에 맞는 첫 후보를 쓴다.
+ *    비트레이트가 높은 영상도 시험한다. 실제 영상에서 1시간 43분 인코딩한 뒤 버린 일이 있었고, 시험은 1~2분이다.
+ * 2. 맞는 후보가 없으면 원본을 유지한다.
  * 시험이 실패하면 지금 설정으로 인코딩한다. 그래도 결과물 한도가 커진 파일을 막는다.
  */
 export const planEncode = async (input: PlanInput): Promise<EncodePlan> => {
   const { options, media, inputBytes, signal, log } = input;
-  const { kind, bpp } = classifySource(media, options);
-  log(`[analyze] ${describeSource(media, bpp)}`);
+  log(`[analyze] ${describeSource(media)}`);
 
   const candidates = buildCandidates(options, isHdr(media));
   const current = candidates[0] as EncodeCandidate;
@@ -69,7 +68,6 @@ export const planEncode = async (input: PlanInput): Promise<EncodePlan> => {
   };
 
   if ((options.mode ?? "auto") === "manual") return useCurrent("수동 모드");
-  if (kind === "direct") return useCurrent("비트레이트가 높아 시험 없이 인코딩");
   const { durationMs } = media;
   if (!durationMs) return useCurrent("영상 길이를 읽지 못해 시험 없이 인코딩");
 
